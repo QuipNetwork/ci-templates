@@ -21,7 +21,8 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-W error"
+addopts = "-W error -m 'not live'"
+markers = ["live: needs network access; run with -m live"]
 
 [tool.ruff]
 line-length = 100
