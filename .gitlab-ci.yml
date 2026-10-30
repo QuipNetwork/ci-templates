@@ -29,7 +29,7 @@ lint:
   extends: .uv
   stage: test
   script:
-    - uv sync --locked
+    - uv sync --frozen
     - uv run ruff check
     - uv run ruff format --check
     - uv run mypy
@@ -37,8 +37,10 @@ lint:
 test:
   extends: .uv
   stage: test
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
   script:
-    - uv sync --locked
+    - uv sync --frozen
     - uv run pytest -m 'not live'
 
 # Build with kaniko. A tag that matches the stable pattern pushes the image.
@@ -83,9 +85,18 @@ dependency-report:
   rules:
     - when: never
 
+# The test fixtures hold lockfiles with prerelease pins on purpose. Drop them
+# from the index of the CI checkout so that the gate reads only real lockfiles.
+.skip-fixtures:
+  script:
+    - git rm -r -q --cached tests/fixtures
+
 # Tag pipelines run the image that the build-image job just pushed.
 dogfood:
   extends: .dep-gate-base
+  script:
+    - !reference [.skip-fixtures, script]
+    - dep-gate check --report-dir dep-gate-report
   stage: dogfood
   image: $CI_REGISTRY_IMAGE/dep-gate:$CI_COMMIT_TAG
   needs: [build-image]
@@ -102,8 +113,9 @@ dogfood-source:
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
     - git config --system --add safe.directory '*'
-    - uv sync --locked
+    - uv sync --frozen
   script:
+    - !reference [.skip-fixtures, script]
     - uv run dep-gate check --report-dir dep-gate-report
   rules:
     - if: $CI_COMMIT_TAG
