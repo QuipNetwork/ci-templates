@@ -80,16 +80,24 @@ build-image:
   script:
     - git rm -r -q --cached tests/fixtures
 
-# The template's gate jobs scan this checkout too, so they skip the fixtures.
-dependency-gate:
+# The template's gate jobs pull dep-gate:<this tag>, which the tag pipeline of
+# this repository has not built yet when .pre runs. Here they run the CLI from
+# source instead, and they skip the fixtures.
+.gate-from-source:
+  image: !reference [.uv, image]
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+    - git config --system --add safe.directory '*'
+    - uv sync --frozen
   script:
     - !reference [.skip-fixtures, script]
-    - dep-gate check --report-dir dep-gate-report
+    - uv run dep-gate check --report-dir dep-gate-report
+
+dependency-gate:
+  extends: [.dep-gate-base, .gate-from-source]
 
 dependency-report:
-  script:
-    - !reference [.skip-fixtures, script]
-    - dep-gate check --report-dir dep-gate-report
+  extends: [.dep-gate-base, .gate-from-source]
 
 # Tag pipelines run the image that the build-image job just pushed.
 dogfood:
@@ -102,22 +110,3 @@ dogfood:
   needs: [build-image]
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
-
-# Merge request and branch pipelines cannot pull an image that was not pushed,
-# so they run the CLI from source.
-dogfood-source:
-  extends: .dep-gate-base
-  stage: dogfood
-  image: !reference [.uv, image]
-  allow_failure: true
-  before_script:
-    - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
-    - git config --system --add safe.directory '*'
-    - uv sync --frozen
-  script:
-    - !reference [.skip-fixtures, script]
-    - uv run dep-gate check --report-dir dep-gate-report
-  rules:
-    - if: $CI_COMMIT_TAG
-      when: never
-    - when: on_success
