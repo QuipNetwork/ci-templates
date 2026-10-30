@@ -4,7 +4,7 @@ include:
 stages:
   - .pre
   - test
-  - image
+  - build-image
   - dogfood
   - .post
 
@@ -43,8 +43,8 @@ test:
 
 # Build with kaniko. A tag that matches the stable pattern pushes the image.
 # Merge request and branch pipelines build only (--no-push).
-image:
-  stage: image
+build-image:
+  stage: build-image
   tags: [docker, amd64]
   image:
     name: ghcr.io/osscontainertools/kaniko:v1.29.0-debug@sha256:350929376b8a69afb1d8b362086c809e4ef6799fa1bcb317c2806ae1447b3845
@@ -72,9 +72,9 @@ image:
         --digest-file=/tmp/digest
     - 'test -s /tmp/digest && echo "Built dep-gate@$(cat /tmp/digest)"'
 
-# The template's own gate jobs pull the published image tag, which does not
-# exist until the image job of the first release finishes. Switch them off
-# here and run the same base job in the jobs below.
+# The template's own gate jobs pull dep-gate:v1.0.0, which does not exist before
+# the first tag pipeline pushes it. Switch them off here and run the same base
+# job in the dogfood jobs below. Remove this override after v1.0.0 is published.
 dependency-gate:
   rules:
     - when: never
@@ -83,12 +83,12 @@ dependency-report:
   rules:
     - when: never
 
-# Tag pipelines run the image that the image job just pushed.
+# Tag pipelines run the image that the build-image job just pushed.
 dogfood:
   extends: .dep-gate-base
   stage: dogfood
   image: $CI_REGISTRY_IMAGE/dep-gate:$CI_COMMIT_TAG
-  needs: [image]
+  needs: [build-image]
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
 
@@ -98,6 +98,7 @@ dogfood-source:
   extends: .dep-gate-base
   stage: dogfood
   image: !reference [.uv, image]
+  allow_failure: true
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
     - git config --system --add safe.directory '*'

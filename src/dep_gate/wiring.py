@@ -28,7 +28,6 @@ _RESERVED = frozenset(
 _JOB_KEY = re.compile(r"""^(?:"([^"]+)"|'([^']+)'|(\S.*?)):(?:\s|$)""")
 _PROPERTY_KEY = re.compile(r"^  ([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 _GATE_NAME = re.compile(r"(?<![\w.-])dependency-gate(?![\w.-])")
-_TAGS_WORD = re.compile(r"(?<![\w.-])tags(?![\w.-])")
 
 
 def _split_jobs(merged: str) -> dict[str, dict[str, str]]:
@@ -57,18 +56,83 @@ def _split_jobs(merged: str) -> dict[str, dict[str, str]]:
     return jobs
 
 
+_RULE_START = re.compile(r"^(\s*)-(?:\s|$)")
+_BRANCH_OR_MR = re.compile(
+    r"CI_COMMIT_BRANCH|CI_MERGE_REQUEST_|CI_PIPELINE_SOURCE\s*==\s*[\"']merge_request_event[\"']"
+)
+_ONLY_NON_TAG = frozenset(
+    {
+        "branches",
+        "merge_requests",
+        "external_pull_requests",
+        "schedules",
+        "pushes",
+        "web",
+        "api",
+        "triggers",
+        "pipelines",
+        "chat",
+    }
+)
+_ONLY_STRUCTURE = frozenset({"refs", "variables", "changes", "kubernetes"})
+
+
+def _split_rules(text: str) -> list[str]:
+    """Split the text of a ``rules:`` block into one string per list item."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    starts = [_RULE_START.match(line) for line in lines]
+    indents = [len(m.group(1)) for m in starts if m]
+    if not indents:
+        return []
+    top = min(indents)
+    items: list[list[str]] = []
+    for line, match in zip(lines, starts, strict=True):
+        if match and len(match.group(1)) == top:
+            items.append([line])
+        elif items:
+            items[-1].append(line)
+    return ["\n".join(item) for item in items]
+
+
+def _rule_can_run_on_tag(rule: str) -> bool:
+    """A rule can match a tag unless its ``if:`` limits it to branches or merge requests."""
+    match = re.search(r"(?m)(?:^|[\s-])if:\s*(.*)$", rule)
+    if match is None:
+        return True  # A rule without an ``if:`` matches every pipeline.
+    expression = match.group(1)
+    return "CI_COMMIT_TAG" in expression or not _BRANCH_OR_MR.search(expression)
+
+
+def _only_can_run_on_tag(text: str) -> bool:
+    entries = [
+        token
+        for token in re.split(r"[\s,\[\]{}:]+", text.replace("- ", " "))
+        if token and token not in _ONLY_STRUCTURE
+    ]
+    if not entries:
+        return True
+    return any(entry not in _ONLY_NON_TAG for entry in entries)
+
+
 def _runs_on_tag(job: dict[str, str]) -> bool:
-    return "CI_COMMIT_TAG" in job.get("rules", "") or bool(_TAGS_WORD.search(job.get("only", "")))
+    """True unless the job's ``rules`` or ``only`` limit it to branches or merge requests."""
+    if "rules" in job:
+        rules = _split_rules(job["rules"])
+        return not rules or any(_rule_can_run_on_tag(rule) for rule in rules)
+    if "only" in job:
+        return _only_can_run_on_tag(job["only"])
+    return True
 
 
 def find_unguarded_jobs(merged: str) -> list[str]:
     """Return names of tag jobs that use ``needs`` without naming ``dependency-gate``.
 
-    Raises ConfigError when the input holds no top-level keys.
+    A job can run on a tag unless every rule limits it to branches or merge requests.
+    Raises ConfigError when no job yields a property, so an unknown shape cannot pass.
     """
     jobs = _split_jobs(merged)
-    if not jobs:
-        raise ConfigError("merged YAML holds no top-level keys")
+    if not any(jobs.values()):
+        raise ConfigError("cannot parse merged YAML: no job properties found")
     unguarded = []
     for name, job in jobs.items():
         if name.startswith(".") or name in GATE_JOBS or name in _RESERVED:

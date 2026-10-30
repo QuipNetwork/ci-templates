@@ -11,6 +11,6 @@ RUN git config --system --add safe.directory '*'
 
 COPY pyproject.toml /opt/dep-gate/pyproject.toml
 COPY src/ /opt/dep-gate/src/
-RUN pip install --no-cache-dir /opt/dep-gate
+RUN pip install --no-cache-dir --root-user-action=ignore /opt/dep-gate
 
 RUN dep-gate --help && git --version

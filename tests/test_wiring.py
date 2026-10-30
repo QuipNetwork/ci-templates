@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from dep_gate.cli import main
+from dep_gate.models import ConfigError
 from dep_gate.wiring import find_unguarded_jobs
 
 FIXTURE = Path(__file__).parent / "fixtures" / "wiring" / "hashsigs-rs.merged.yml"
@@ -116,4 +117,51 @@ def test_cli_malformed_input_exits_2(tmp_path: Path) -> None:
 def test_cli_empty_input_exits_2(tmp_path: Path) -> None:
     path = tmp_path / "empty.yml"
     path.write_text("")
+    assert main(["wiring", "--merged-yaml", str(path)]) == 2
+
+
+def test_job_with_needs_and_no_rules_is_unguarded() -> None:
+    assert find_unguarded_jobs("publish:\n  stage: publish\n  needs:\n  - build\n") == ["publish"]
+
+
+def test_bare_when_rule_is_tag_capable() -> None:
+    merged = (
+        'publish:\n  rules:\n  - if: "$CI_COMMIT_BRANCH"\n  - when: manual\n  needs:\n  - build\n'
+    )
+    assert find_unguarded_jobs(merged) == ["publish"]
+
+
+def test_branch_only_rules_ignored() -> None:
+    merged = (
+        "publish:\n  rules:\n"
+        '  - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n'
+        '  - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"\n'
+        "  needs:\n  - build\n"
+    )
+    assert find_unguarded_jobs(merged) == []
+
+
+def test_multiline_rule_with_branch_if_ignored() -> None:
+    merged = (
+        'publish:\n  rules:\n  - if: "$CI_COMMIT_BRANCH"\n    when: manual\n  needs:\n  - build\n'
+    )
+    assert find_unguarded_jobs(merged) == []
+
+
+def test_only_regex_ref_detected() -> None:
+    merged = "publish:\n  only:\n  - /^v.*/\n  needs:\n  - build\n"
+    assert find_unguarded_jobs(merged) == ["publish"]
+
+
+def test_only_branches_ignored() -> None:
+    merged = "publish:\n  only:\n  - branches\n  - merge_requests\n  needs:\n  - build\n"
+    assert find_unguarded_jobs(merged) == []
+
+
+def test_unparsed_shape_exits_2(tmp_path: Path) -> None:
+    path = tmp_path / "odd.yml"
+    path.write_text("publish:\n    needs:\n        - build\n")
+    # Four-space indent is not a property line, so no job yields a property.
+    with pytest.raises(ConfigError, match="no job properties found"):
+        find_unguarded_jobs(path.read_text())
     assert main(["wiring", "--merged-yaml", str(path)]) == 2
