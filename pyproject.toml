@@ -1,6 +1,6 @@
 [project]
 name = "dep-gate"
-version = "1.0.0"
+version = "1.1.0"
 description = "Shared CI templates and the dependency gate"
 authors = [
     { name = "Richard T. Carback III", email = "gitlab.4cg2z@passmail.net" }

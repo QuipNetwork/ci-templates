@@ -199,15 +199,21 @@ def evaluate(
     allow: dict[tuple[str, str, str], AllowEntry] = {
         (e.ecosystem, _normalize_name(e.ecosystem, e.name), e.version): e for e in allowlist
     }
+    resolved_keys = {_allow_key(d) for d in deps if d.resolved}
     found: list[tuple[Dep, ProblemKind, str]] = []
     needs_age: list[Dep] = []
     for dep in deps:
         early = _early_problem(dep, git)
-        # A registry prerelease with no stable release can be allowlisted. A git
-        # pin cannot, because a stable tag on the provider is always possible.
-        entry = allow.get(_allow_key(dep)) if dep.ecosystem != "git" else None
+        # An entry excuses a registry prerelease, never a git pin: the provider can
+        # always tag a stable release. A manifest specifier is excused only when a
+        # lockfile resolves the same version, because that copy gets the commit check.
+        dep_key = _allow_key(dep)
+        entry = allow.get(dep_key) if dep.ecosystem != "git" else None
         if early is not None and early[0] == "prerelease" and entry is not None:
-            early = _commit_problem(dep, registry, entry)
+            if dep.resolved:
+                early = _commit_problem(dep, registry, entry)
+            elif dep_key in resolved_keys:
+                early = None
         if early is not None:
             found.append((dep, *early))
         elif dep.resolved and not first_party.contains(dep):
