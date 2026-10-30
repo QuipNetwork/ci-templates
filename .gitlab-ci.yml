@@ -1,0 +1,110 @@
+include:
+  - local: templates/dependency-gate.yml
+
+stages:
+  - .pre
+  - test
+  - image
+  - dogfood
+  - .post
+
+variables:
+  UV_LINK_MODE: copy
+  UV_CACHE_DIR: .uv-cache
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+.uv:
+  image: ghcr.io/astral-sh/uv:0.13.6-python3.15-trixie-slim@sha256:60a1cfdc8945ea9d12c8fe6221bfa256b2d94df43a93cc957a503346de9ca53b
+  tags: [docker, amd64]
+  cache:
+    key: uv-cache
+    paths: [.uv-cache/]
+
+lint:
+  extends: .uv
+  stage: test
+  script:
+    - uv sync --locked
+    - uv run ruff check
+    - uv run ruff format --check
+    - uv run mypy
+
+test:
+  extends: .uv
+  stage: test
+  script:
+    - uv sync --locked
+    - uv run pytest -m 'not live'
+
+# Build with kaniko. A tag that matches the stable pattern pushes the image.
+# Merge request and branch pipelines build only (--no-push).
+image:
+  stage: image
+  tags: [docker, amd64]
+  image:
+    name: ghcr.io/osscontainertools/kaniko:v1.29.0-debug@sha256:350929376b8a69afb1d8b362086c809e4ef6799fa1bcb317c2806ae1447b3845
+    entrypoint: [""]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      variables:
+        KANIKO_DESTINATION: --destination $CI_REGISTRY_IMAGE/dep-gate:$CI_COMMIT_TAG
+    - if: $CI_COMMIT_TAG
+      when: never
+    - variables:
+        KANIKO_DESTINATION: --no-push
+  script:
+    - mkdir -p /kaniko/.docker
+    - |
+      printf '{"auths":{"%s":{"auth":"%s"}}}\n' \
+        "$CI_REGISTRY" \
+        "$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')" \
+        > /kaniko/.docker/config.json
+    - |
+      /kaniko/executor \
+        --context "$CI_PROJECT_DIR" \
+        --dockerfile "$CI_PROJECT_DIR/Dockerfile" \
+        $KANIKO_DESTINATION \
+        --digest-file=/tmp/digest
+    - 'test -s /tmp/digest && echo "Built dep-gate@$(cat /tmp/digest)"'
+
+# The template's own gate jobs pull the published image tag, which does not
+# exist until the image job of the first release finishes. Switch them off
+# here and run the same base job in the jobs below.
+dependency-gate:
+  rules:
+    - when: never
+
+dependency-report:
+  rules:
+    - when: never
+
+# Tag pipelines run the image that the image job just pushed.
+dogfood:
+  extends: .dep-gate-base
+  stage: dogfood
+  image: $CI_REGISTRY_IMAGE/dep-gate:$CI_COMMIT_TAG
+  needs: [image]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+
+# Merge request and branch pipelines cannot pull an image that was not pushed,
+# so they run the CLI from source.
+dogfood-source:
+  extends: .dep-gate-base
+  stage: dogfood
+  image: !reference [.uv, image]
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+    - git config --system --add safe.directory '*'
+    - uv sync --locked
+  script:
+    - uv run dep-gate check --report-dir dep-gate-report
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
