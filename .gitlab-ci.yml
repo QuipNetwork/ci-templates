@@ -80,6 +80,17 @@ build-image:
   script:
     - git rm -r -q --cached tests/fixtures
 
+# The template's gate jobs scan this checkout too, so they skip the fixtures.
+dependency-gate:
+  script:
+    - !reference [.skip-fixtures, script]
+    - dep-gate check --report-dir dep-gate-report
+
+dependency-report:
+  script:
+    - !reference [.skip-fixtures, script]
+    - dep-gate check --report-dir dep-gate-report
+
 # Tag pipelines run the image that the build-image job just pushed.
 dogfood:
   extends: .dep-gate-base
