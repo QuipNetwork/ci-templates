@@ -1,0 +1,283 @@
+"""Discover tracked lockfiles and parse them into dependencies."""
+
+import configparser
+import json
+import re
+import subprocess
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from dep_gate.models import ConfigError, Dep
+from dep_gate.versions import is_prerelease, normalize_git_url, normalize_pypi
+
+UNSUPPORTED = ("yarn.lock", "pnpm-lock.yaml", "bun.lockb", "poetry.lock")
+
+_SUPPORTED_NAMES = frozenset(
+    {
+        "package-lock.json",
+        "bun.lock",
+        "Cargo.lock",
+        "uv.lock",
+        "go.mod",
+        "pyproject.toml",
+        "soldeer.lock",
+        "foundry.toml",
+        ".gitmodules",
+    }
+)
+
+_REQUIREMENT = re.compile(
+    r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9.!+_-]*)\s*$"
+)
+_SPECIFIER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*)$")
+_CLAUSE = re.compile(r"^(===|==|~=|>=|<=|>|<)\s*([A-Za-z0-9][A-Za-z0-9.!+_*-]*)$")
+_GITLINK = re.compile(r"^160000 commit ([0-9a-f]{40})\t")
+
+
+def discover(repo: Path) -> list[Path]:
+    """Return the tracked lockfiles and manifests of a repository, sorted."""
+    listing = subprocess.run(
+        ["git", "-C", str(repo), "ls-files", "-z"], check=True, capture_output=True, text=True
+    ).stdout
+    found: list[Path] = []
+    for rel in listing.split("\0"):
+        if not rel:
+            continue
+        parts = rel.split("/")
+        if "node_modules" in parts[:-1]:
+            continue
+        if _is_known_file(parts[-1]):
+            found.append(repo / rel)
+    return sorted(found)
+
+
+def _is_known_file(name: str) -> bool:
+    if name in _SUPPORTED_NAMES or name in UNSUPPORTED:
+        return True
+    return name.startswith("requirements") and name.endswith(".txt")
+
+
+def parse(repo: Path, path: Path) -> list[Dep]:
+    """Parse one discovered file into dependencies, dropping exact duplicates."""
+    manifest = path.relative_to(repo).as_posix()
+    if path.name in UNSUPPORTED:
+        raise ConfigError(f"unsupported lockfile: {manifest}")
+    try:
+        deps = _dispatch(repo, path, path.read_text(), manifest)
+    except ValueError as error:
+        raise ConfigError(f"cannot parse {manifest}: {error}") from error
+    return list(dict.fromkeys(deps))
+
+
+def _dispatch(repo: Path, path: Path, text: str, manifest: str) -> list[Dep]:
+    name = path.name
+    if name.startswith("requirements"):
+        return _parse_requirements(text, manifest)
+    match name:
+        case "package-lock.json":
+            return _parse_package_lock(text, manifest)
+        case "bun.lock":
+            return _parse_bun_lock(text, manifest)
+        case "Cargo.lock":
+            return _parse_cargo_lock(text, manifest)
+        case "uv.lock":
+            return _parse_uv_lock(text, manifest)
+        case "go.mod":
+            return _parse_go_mod(text, manifest)
+        case "soldeer.lock":
+            return _parse_soldeer_lock(text, manifest)
+        case "pyproject.toml":
+            return _parse_pyproject(path, text, manifest)
+        case "foundry.toml":
+            return _parse_foundry(path, text, manifest)
+        case ".gitmodules":
+            return _parse_gitmodules(repo, text, manifest)
+    raise ConfigError(f"not a recognized lockfile: {manifest}")
+
+
+def _parse_package_lock(text: str, manifest: str) -> list[Dep]:
+    deps: list[Dep] = []
+    for key, entry in json.loads(text).get("packages", {}).items():
+        _, marker, name = key.rpartition("node_modules/")
+        resolved = entry.get("resolved", "")
+        if not marker or entry.get("link") or not resolved.startswith("http"):
+            continue
+        deps.append(Dep("npm", name, entry["version"], manifest))
+    return deps
+
+
+def _strip_trailing_commas(text: str) -> str:
+    """Drop commas that precede a closing brace or bracket, outside of strings."""
+    out: list[str] = []
+    in_string = False
+    escaped = False
+    for index, char in enumerate(text):
+        if in_string:
+            escaped = char == "\\" and not escaped
+            in_string = in_string and (char != '"' or escaped)
+        elif char == '"':
+            in_string = True
+        elif char == ",":
+            following = text[index + 1 :].lstrip()
+            if following[:1] in ("}", "]"):
+                continue
+        out.append(char)
+    return "".join(out)
+
+
+def _parse_bun_lock(text: str, manifest: str) -> list[Dep]:
+    deps: list[Dep] = []
+    for entry in json.loads(_strip_trailing_commas(text)).get("packages", {}).values():
+        spec = entry[0]
+        registry = entry[1] if len(entry) > 1 else None
+        if registry != "" or "@workspace:" in spec:
+            continue
+        name, _, version = spec.rpartition("@")
+        if name:
+            deps.append(Dep("npm", name, version, manifest))
+    return deps
+
+
+def _git_source(url: str, manifest: str) -> Dep:
+    """Build a git Dep from a lockfile URL of the form <repo>?rev=...#<sha>."""
+    repo, _, sha = url.partition("#")
+    return Dep("git", normalize_git_url(repo.split("?", 1)[0]), sha, manifest)
+
+
+def _parse_cargo_lock(text: str, manifest: str) -> list[Dep]:
+    deps: list[Dep] = []
+    for package in tomllib.loads(text).get("package", []):
+        source = package.get("source")
+        if source is None:
+            continue
+        if source.startswith("git+"):
+            deps.append(_git_source(source, manifest))
+        else:
+            deps.append(Dep("cargo", package["name"], package["version"], manifest))
+    return deps
+
+
+def _parse_uv_lock(text: str, manifest: str) -> list[Dep]:
+    deps: list[Dep] = []
+    for package in tomllib.loads(text).get("package", []):
+        source = package.get("source", {})
+        if "registry" in source:
+            name = normalize_pypi(package["name"])
+            deps.append(Dep("pypi", name, package["version"], manifest))
+        elif "git" in source:
+            deps.append(_git_source(source["git"], manifest))
+    return deps
+
+
+def _go_directives(text: str) -> list[tuple[str, list[str]]]:
+    """Flatten go.mod into (directive, words) pairs, expanding parenthesized blocks."""
+    directives: list[tuple[str, list[str]]] = []
+    block = ""
+    for raw in text.splitlines():
+        words = raw.split("//", 1)[0].split()
+        if not words:
+            continue
+        if block:
+            if words == [")"]:
+                block = ""
+            else:
+                directives.append((block, words))
+        elif len(words) == 2 and words[1] == "(":
+            block = words[0]
+        else:
+            directives.append((words[0], words[1:]))
+    return directives
+
+
+def _parse_go_mod(text: str, manifest: str) -> list[Dep]:
+    directives = _go_directives(text)
+    local = {
+        words[0]
+        for directive, words in directives
+        if directive == "replace" and "=>" in words
+        if words[words.index("=>") + 1].startswith(("./", "../", "/"))
+    }
+    return [
+        Dep("go", words[0], words[1], manifest)
+        for directive, words in directives
+        if directive == "require" and len(words) >= 2 and words[0] not in local
+    ]
+
+
+def _parse_requirements(text: str, manifest: str) -> list[Dep]:
+    deps: list[Dep] = []
+    for raw in text.splitlines():
+        line = raw.split(" #", 1)[0].split(";", 1)[0].strip()
+        match = _REQUIREMENT.match(line)
+        if match:
+            deps.append(Dep("pypi", normalize_pypi(match.group(1)), match.group(2), manifest))
+    return deps
+
+
+def _pyproject_requirements(project: dict[str, Any]) -> list[str]:
+    requirements: list[str] = list(project.get("dependencies", []))
+    for extra in project.get("optional-dependencies", {}).values():
+        requirements.extend(extra)
+    return requirements
+
+
+def _parse_pyproject(path: Path, text: str, manifest: str) -> list[Dep]:
+    if (path.parent / "uv.lock").exists():
+        return []
+    deps: list[Dep] = []
+    for requirement in _pyproject_requirements(tomllib.loads(text).get("project", {})):
+        match = _SPECIFIER.match(requirement.split(";", 1)[0].strip())
+        if match is None:
+            continue
+        for clause in match.group(2).split(","):
+            parsed = _CLAUSE.match(clause.strip())
+            if parsed and is_prerelease("pypi", parsed.group(2)):
+                name = normalize_pypi(match.group(1))
+                deps.append(Dep("pypi", name, parsed.group(2), manifest, resolved=False))
+                break
+    return deps
+
+
+def _parse_soldeer_lock(text: str, manifest: str) -> list[Dep]:
+    deps: list[Dep] = []
+    for entry in tomllib.loads(text).get("dependencies", []):
+        if "git" in entry:
+            deps.append(Dep("git", normalize_git_url(entry["git"]), entry["rev"], manifest))
+        else:
+            deps.append(Dep("soldeer", entry["name"], entry["version"], manifest))
+    return deps
+
+
+def _parse_foundry(path: Path, text: str, manifest: str) -> list[Dep]:
+    locked: set[str] = set()
+    soldeer = path.parent / "soldeer.lock"
+    if soldeer.exists():
+        locked = {entry["name"] for entry in tomllib.loads(soldeer.read_text())["dependencies"]}
+    deps: list[Dep] = []
+    for name, spec in tomllib.loads(text).get("dependencies", {}).items():
+        if name in locked or not isinstance(spec, dict) or "git" not in spec:
+            continue
+        ref = spec.get("rev") or spec.get("tag")
+        if ref:
+            deps.append(Dep("git", normalize_git_url(spec["git"]), ref, manifest))
+    return deps
+
+
+def _parse_gitmodules(repo: Path, text: str, manifest: str) -> list[Dep]:
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.read_string(text)
+    deps: list[Dep] = []
+    for section in parser.sections():
+        submodule_path = parser.get(section, "path")
+        tree = subprocess.run(
+            ["git", "-C", str(repo), "ls-tree", "HEAD", submodule_path],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        gitlink = _GITLINK.match(tree)
+        if gitlink:
+            url = normalize_git_url(parser.get(section, "url"))
+            deps.append(Dep("git", url, gitlink.group(1), manifest))
+    return deps

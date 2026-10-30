@@ -1,0 +1,21 @@
+# Pinned for the image. Resolved on 2026-09-23 for Python 3.12; the script's own
+# requirements.txt (lower bounds only) is reproduced in the comments.
+#
+# Live QPU runs. Imported lazily, so a dry run works without it.
+amazon-braket-sdk==1.127.1
+# Task-state counts and the sampling arrays.
+numpy==2.5.3
+# Real keccak256. Without it the script falls back to sha3_256, a different hash, which
+# changes both the circuit seeds and the commitment.
+pycryptodome==3.23.0
+# scipy is deliberately left out: oracle.py imports it only for --selftest, which is run
+# from a checkout, not from the image.
+
+# --selftest only. Catches undefined names in branches no test reaches: the reattach call
+# inside run_on_qpu referred to a variable that does not exist there, and neither a dry run
+# nor any unit test touches that line, so it first appeared on a paid round against a real
+# device. Absent, the check reports SKIP rather than failing.
+pyflakes>=3.2
+Flask_Cors[extra]==4.0.0 ; python_version >= "3.9"  # trailing
+-r other.txt
+loose>=1.0

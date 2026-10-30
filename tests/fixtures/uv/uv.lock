@@ -1,0 +1,66 @@
+version = 1
+revision = 3
+requires-python = ">=3.11"
+
+[[package]]
+name = "quip-solver-dwave"
+version = "0.3.5"
+source = { editable = "." }
+
+[package.optional-dependencies]
+dev = [
+    { name = "hypothesis" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dwave-ocean-sdk", specifier = ">=9.0.0,<10" },
+    { name = "hypothesis", marker = "extra == 'dev'" },
+    { name = "pytest", marker = "extra == 'dev'" },
+    { name = "pytest-asyncio", marker = "extra == 'dev'" },
+    { name = "quip-solver-core", specifier = "==0.0.1rc2" },
+]
+provides-extras = ["dev"]
+
+[[package]]
+name = "dimod"
+version = "0.12.22"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "numpy"
+version = "2.4.6"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.12'",
+]
+
+[[package]]
+name = "numpy"
+version = "2.5.2"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.12'",
+]
+
+[[package]]
+name = "Some_Git.Pkg"
+version = "1.2.3"
+source = { git = "https://github.com/example/some-git-pkg?rev=v1.2.3#0123456789abcdef0123456789abcdef01234567" }
+
+[[package]]
+name = "vpkg"
+version = "0.1.0"
+source = { virtual = "." }
+
+[[package]]
+name = "dpkg"
+version = "0.1.0"
+source = { directory = "libs/dpkg" }
+
+[[package]]
+name = "ppkg"
+version = "0.1.0"
+source = { path = "libs/ppkg" }

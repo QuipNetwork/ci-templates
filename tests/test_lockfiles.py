@@ -1,0 +1,222 @@
+"""Tests for lockfile discovery and parsing."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from conftest import FIXTURES, run_git
+from dep_gate.lockfiles import discover, parse
+from dep_gate.models import ConfigError, Dep
+
+
+def parse_fixture(name: str, filename: str) -> list[Dep]:
+    directory = FIXTURES / name
+    return parse(directory, directory / filename)
+
+
+def test_bun_lock_trailing_commas_and_workspace_skipped() -> None:
+    assert parse_fixture("bun", "bun.lock") == [
+        Dep("npm", "@adraffy/ens-normalize", "1.10.1", "bun.lock"),
+        Dep("npm", "@quip.network/ethereum-sdk", "0.3.0-beta.8", "bun.lock"),
+        Dep("npm", "ethers", "6.16.0", "bun.lock"),
+        Dep("npm", "ox", "0.9.3", "bun.lock"),
+        Dep("npm", "@adraffy/ens-normalize", "1.11.1", "bun.lock"),
+    ]
+
+
+def test_bun_lock_scoped_name() -> None:
+    deps = parse_fixture("bun", "bun.lock")
+    sdk = next(dep for dep in deps if dep.name.endswith("ethereum-sdk"))
+    assert sdk.name == "@quip.network/ethereum-sdk"
+    assert sdk.version == "0.3.0-beta.8"
+
+
+def test_bun_lock_comma_inside_string_is_kept(tmp_path: Path) -> None:
+    lock = tmp_path / "bun.lock"
+    lock.write_text(
+        '{ "packages": { "a": ["a@1.0.0", "", { "note": "x,}" },], "b": ["b@2.0.0", ""], } }'
+    )
+    assert parse(tmp_path, lock) == [
+        Dep("npm", "a", "1.0.0", "bun.lock"),
+        Dep("npm", "b", "2.0.0", "bun.lock"),
+    ]
+
+
+def test_package_lock_nested_node_modules_name() -> None:
+    deps = parse_fixture("package-lock", "package-lock.json")
+    assert Dep("npm", "@s/b", "2.0.0-rc.1", "package-lock.json") in deps
+
+
+def test_package_lock_link_skipped() -> None:
+    names = [dep.name for dep in parse_fixture("package-lock", "package-lock.json")]
+    assert "linked" not in names
+    assert "no-resolved" not in names
+    assert names == ["@astrojs/check", "astro", "clsx", "react", "a", "@s/b"]
+
+
+def test_cargo_lock_git_source() -> None:
+    deps = parse_fixture("cargo", "Cargo.lock")
+    assert (
+        Dep(
+            "git",
+            "https://gitlab.com/quip.network/quip-validator",
+            "48383a91449e13522b223727e47d1ae7b5603dc4",
+            "Cargo.lock",
+        )
+        in deps
+    )
+    assert deps == [
+        Dep("cargo", "Inflector", "0.11.4", "Cargo.lock"),
+        Dep(
+            "git",
+            "https://gitlab.com/quip.network/quip-validator",
+            "48383a91449e13522b223727e47d1ae7b5603dc4",
+            "Cargo.lock",
+        ),
+        Dep(
+            "git",
+            "https://github.com/QuipNetwork/polkadot-sdk",
+            "845eb9986c7131056b077d14ad7249f9d65ca111",
+            "Cargo.lock",
+        ),
+    ]
+
+
+def test_cargo_lock_path_package_skipped() -> None:
+    names = [dep.name for dep in parse_fixture("cargo", "Cargo.lock")]
+    assert "local-crate" not in names
+
+
+def test_uv_lock_registry_and_git() -> None:
+    assert parse_fixture("uv", "uv.lock") == [
+        Dep("pypi", "dimod", "0.12.22", "uv.lock"),
+        Dep("pypi", "numpy", "2.4.6", "uv.lock"),
+        Dep("pypi", "numpy", "2.5.2", "uv.lock"),
+        Dep(
+            "git",
+            "https://github.com/example/some-git-pkg",
+            "0123456789abcdef0123456789abcdef01234567",
+            "uv.lock",
+        ),
+    ]
+
+
+def test_go_mod_require_block_and_local_replace_skipped() -> None:
+    assert parse_fixture("go", "go.mod") == [
+        Dep("go", "golang.org/x/time", "v0.15.0", "go.mod"),
+        Dep("go", "gopkg.in/yaml.v3", "v3.0.1", "go.mod"),
+        Dep("go", "modernc.org/sqlite", "v1.52.0", "go.mod"),
+        Dep("go", "github.com/google/uuid", "v1.6.0", "go.mod"),
+    ]
+
+
+def test_requirements_only_exact_pins() -> None:
+    assert parse_fixture("requirements", "requirements.txt") == [
+        Dep("pypi", "amazon-braket-sdk", "1.127.1", "requirements.txt"),
+        Dep("pypi", "numpy", "2.5.3", "requirements.txt"),
+        Dep("pypi", "pycryptodome", "3.23.0", "requirements.txt"),
+        Dep("pypi", "flask-cors", "4.0.0", "requirements.txt"),
+    ]
+
+
+def test_pyproject_prerelease_specifier_unresolved() -> None:
+    deps = parse_fixture("pyproject", "pyproject.toml")
+    assert deps == [Dep("pypi", "hashsigs-rs", "0.0.1rc2", "pyproject.toml", resolved=False)]
+    assert deps[0].resolved is False
+    assert deps[0].version == "0.0.1rc2"
+
+
+def test_pyproject_ignored_when_uv_lock_present(tmp_path: Path) -> None:
+    shutil.copy(FIXTURES / "pyproject" / "pyproject.toml", tmp_path)
+    (tmp_path / "uv.lock").write_text("version = 1\n")
+    assert parse(tmp_path, tmp_path / "pyproject.toml") == []
+
+
+def test_soldeer_lock_registry_entry() -> None:
+    deps = parse_fixture("soldeer", "soldeer.lock")
+    assert Dep("soldeer", "@openzeppelin-contracts", "5.6.0-rc.1", "soldeer.lock") in deps
+    assert deps == [
+        Dep("soldeer", "@openzeppelin-contracts", "5.6.0-rc.1", "soldeer.lock"),
+        Dep(
+            "git",
+            "https://gitlab.com/quip.network/hashsigs-solidity",
+            "672cb903d711c327b0c9b47233c78963723510b9",
+            "soldeer.lock",
+        ),
+        Dep("soldeer", "forge-std", "1.14.0", "soldeer.lock"),
+        Dep("git", "https://github.com/pcaversaccio/createx", "v1.0.0", "soldeer.lock"),
+        Dep("soldeer", "solady", "0.1.26", "soldeer.lock"),
+    ]
+
+
+def test_foundry_git_rev() -> None:
+    deps = parse_fixture("foundry", "foundry.toml")
+    assert (
+        Dep(
+            "git",
+            "https://gitlab.com/quip.network/hashsigs-solidity",
+            "672cb903d711c327b0c9b47233c78963723510b9",
+            "foundry.toml",
+        )
+        in deps
+    )
+
+
+def test_foundry_git_tag_kept_as_tag() -> None:
+    deps = parse_fixture("foundry", "foundry.toml")
+    assert deps == [
+        Dep("git", "https://github.com/pcaversaccio/createx", "v1.0.0", "foundry.toml"),
+        Dep(
+            "git",
+            "https://gitlab.com/quip.network/hashsigs-solidity",
+            "672cb903d711c327b0c9b47233c78963723510b9",
+            "foundry.toml",
+        ),
+    ]
+
+
+def test_foundry_skips_entries_already_in_soldeer_lock(tmp_path: Path) -> None:
+    shutil.copy(FIXTURES / "foundry" / "foundry.toml", tmp_path)
+    shutil.copy(FIXTURES / "soldeer" / "soldeer.lock", tmp_path)
+    assert parse(tmp_path, tmp_path / "foundry.toml") == []
+
+
+def test_gitmodules_commit_from_ls_tree(git_repo: Path) -> None:
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    (git_repo / ".gitmodules").write_text(
+        '[submodule "lib/forge-std"]\n'
+        "\tpath = lib/forge-std\n"
+        "\turl = git@github.com:foundry-rs/forge-std.git\n"
+    )
+    run_git(git_repo, "add", ".gitmodules")
+    run_git(git_repo, "update-index", "--add", "--cacheinfo", f"160000,{sha},lib/forge-std")
+    run_git(git_repo, "commit", "-q", "-m", "add submodule")
+    assert parse(git_repo, git_repo / ".gitmodules") == [
+        Dep("git", "https://github.com/foundry-rs/forge-std", sha, ".gitmodules")
+    ]
+
+
+@pytest.mark.parametrize("name", ["yarn.lock", "pnpm-lock.yaml", "bun.lockb", "poetry.lock"])
+def test_unsupported_lockfile_raises(tmp_path: Path, name: str) -> None:
+    lock = tmp_path / name
+    lock.write_bytes(b"")
+    with pytest.raises(ConfigError, match=f"unsupported lockfile: {name}"):
+        parse(tmp_path, lock)
+
+
+def test_malformed_lockfile_raises_config_error(tmp_path: Path) -> None:
+    lock = tmp_path / "package-lock.json"
+    lock.write_text("{not json")
+    with pytest.raises(ConfigError, match="package-lock.json"):
+        parse(tmp_path, lock)
+
+
+def test_discover_ignores_untracked_and_node_modules(git_repo: Path) -> None:
+    tracked = ["go.mod", "sub/requirements-dev.txt", "node_modules/x/package-lock.json", "notes.md"]
+    for rel in [*tracked, "untracked/Cargo.lock"]:
+        path = git_repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    run_git(git_repo, "add", *tracked)
+    assert discover(git_repo) == [git_repo / "go.mod", git_repo / "sub" / "requirements-dev.txt"]
