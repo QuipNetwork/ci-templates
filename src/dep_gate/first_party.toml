@@ -1,0 +1,18 @@
+npm_scopes = ["@quip.network", "@quip", "@quip-network"]
+git_prefixes = ["https://gitlab.com/quip.network/", "https://github.com/quipnetwork/"]
+
+[names]
+cargo = [
+  "hashsigs-rs", "hashsigs-rs-py", "pqhybridsign", "quip-proto", "quip-protocol", "quip-solver-core",
+  "quip-solver-conformance", "quip-solver-cpu", "quip-solver-cuda", "quip-solver-metal", "quip-solver-ane",
+  "quip-coordinator", "quip-mock-miner", "quip-solver-exec", "quantum-validation", "quip-transaction-crypto",
+  "quip-transaction-crypto-core", "quip-transaction-crypto-wasm", "xqvm", "xqasm", "isingmark", "quip-miner-cpu",
+  "quip-anchor", "quip-node-manager", "quip-id",
+]
+pypi = [
+  "hashsigs", "pqhybridsign", "quip-solver-core", "quip-solver-dwave", "quip-msa", "quip-signer",
+  "xquad", "xqcp", "xqffi", "xqsa", "xqvm-py", "qvrf-merkle", "isingmark-structured", "quiptok",
+]
+npm = ["quip-node-manager", "quip-transaction-crypto-wasm"]
+# Go entries are prefixes.
+go = ["gitlab.com/quip.network/"]

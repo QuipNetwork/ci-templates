@@ -56,6 +56,10 @@ class GitRemote:
         self._ls_remote = ls_remote
         self._tags: dict[str, dict[str, str] | None] = {}
 
+    def reachable(self, url: str) -> bool:
+        """Return True when the tags of url can be listed. This may run ls-remote."""
+        return self._tag_map(url) is not None
+
     def stable_tag_for(self, url: str, commit: str) -> str | None:
         """Return a stable X.Y.Z tag that points at commit, or None."""
         tags = self._tag_map(url)

@@ -151,3 +151,16 @@ def test_git_real_ls_remote(git_repo: Path) -> None:
     assert git.commit_for_tag(str(git_repo), "v1.2.3") == head
     assert git.stable_tag_for(str(git_repo), head) == "v1.2.3"
     assert GitRemote(FakeHttp()).commit_for_tag(str(git_repo / "missing"), "v1.2.3") is None
+
+
+def test_git_reachable_reflects_ls_remote() -> None:
+    assert make().reachable("https://github.com/o/r") is True
+    assert make(Runner(None)).reachable("https://github.com/o/r") is False
+
+
+def test_git_reachable_uses_cached_tag_map() -> None:
+    runner = Runner()
+    git = make(runner)
+    git.reachable("https://github.com/o/r")
+    git.stable_tag_for("https://github.com/o/r", SHA_A)
+    assert runner.urls == ["https://github.com/o/r"]
