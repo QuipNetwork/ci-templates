@@ -29,7 +29,7 @@ lint:
   extends: .uv
   stage: test
   script:
-    - uv sync --locked
+    - uv sync --frozen
     - uv run ruff check
     - uv run ruff format --check
     - uv run mypy
@@ -38,7 +38,7 @@ test:
   extends: .uv
   stage: test
   script:
-    - uv sync --locked
+    - uv sync --frozen
     - uv run pytest -m 'not live'
 
 # Build with kaniko. A tag that matches the stable pattern pushes the image.
@@ -102,7 +102,7 @@ dogfood-source:
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
     - git config --system --add safe.directory '*'
-    - uv sync --locked
+    - uv sync --frozen
   script:
     - uv run dep-gate check --report-dir dep-gate-report
   rules:
