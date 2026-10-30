@@ -22,7 +22,7 @@ _SHORT = 12
 
 @dataclass(frozen=True)
 class AllowEntry:
-    """One allowlisted release that is younger than the minimum age."""
+    """One allowlisted release: younger than the minimum age, or a prerelease."""
 
     ecosystem: Ecosystem
     name: str
@@ -160,12 +160,23 @@ def _age_problem(
         return "unverifiable", f"publish time unavailable from {dep.ecosystem}"
     if now - published >= min_age:
         return None
-    entry = allow.get((dep.ecosystem, _normalize_name(dep.ecosystem, dep.name), dep.version))
+    entry = allow.get(_allow_key(dep))
     if entry is None:
         return (
             "too-new",
             f"published {published:%Y-%m-%d}, allowed from {published + min_age:%Y-%m-%d}",
         )
+    return _commit_problem(dep, registry, entry)
+
+
+def _allow_key(dep: Dep) -> tuple[str, str, str]:
+    return (dep.ecosystem, _normalize_name(dep.ecosystem, dep.name), dep.version)
+
+
+def _commit_problem(
+    dep: Dep, registry: Registry, entry: AllowEntry
+) -> tuple[ProblemKind, str] | None:
+    """Compare the allowlisted commit with the one the registry reports."""
     reported = registry.source_commit(dep)
     if reported is not None and reported != entry.commit:
         return (
@@ -185,18 +196,29 @@ def evaluate(
     min_age: timedelta,
 ) -> list[Problem]:
     """Apply the policy. Problems are deduped, with manifests merged, and sorted."""
+    allow: dict[tuple[str, str, str], AllowEntry] = {
+        (e.ecosystem, _normalize_name(e.ecosystem, e.name), e.version): e for e in allowlist
+    }
+    resolved_keys = {_allow_key(d) for d in deps if d.resolved}
     found: list[tuple[Dep, ProblemKind, str]] = []
     needs_age: list[Dep] = []
     for dep in deps:
         early = _early_problem(dep, git)
+        # An entry excuses a registry prerelease, never a git pin: the provider can
+        # always tag a stable release. A manifest specifier is excused only when a
+        # lockfile resolves the same version, because that copy gets the commit check.
+        dep_key = _allow_key(dep)
+        entry = allow.get(dep_key) if dep.ecosystem != "git" else None
+        if early is not None and early[0] == "prerelease" and entry is not None:
+            if dep.resolved:
+                early = _commit_problem(dep, registry, entry)
+            elif dep_key in resolved_keys:
+                early = None
         if early is not None:
             found.append((dep, *early))
         elif dep.resolved and not first_party.contains(dep):
             needs_age.append(dep)
 
-    allow: dict[tuple[str, str, str], AllowEntry] = {
-        (e.ecosystem, _normalize_name(e.ecosystem, e.name), e.version): e for e in allowlist
-    }
     times = registry.published(needs_age) if needs_age else {}
     for dep in needs_age:
         late = _age_problem(dep, times.get(dep), registry, allow, now, min_age)
