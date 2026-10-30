@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from conftest import FIXTURES, run_git
+from dep_gate.lockfiles import _strip_trailing_commas as strip_trailing_commas
 from dep_gate.lockfiles import discover, parse
 from dep_gate.models import ConfigError, Dep
 
@@ -41,6 +42,24 @@ def test_bun_lock_comma_inside_string_is_kept(tmp_path: Path) -> None:
         Dep("npm", "a", "1.0.0", "bun.lock"),
         Dep("npm", "b", "2.0.0", "bun.lock"),
     ]
+
+
+def test_bun_lock_escaped_quote_keeps_string_open(tmp_path: Path) -> None:
+    lock = tmp_path / "bun.lock"
+    lock.write_text('{ "packages": { "a": ["a@1.0.0", "", { "note": "say \\"hi,}\\" ok" },], } }')
+    assert strip_trailing_commas(lock.read_text()) == (
+        '{ "packages": { "a": ["a@1.0.0", "", { "note": "say \\"hi,}\\" ok" }] } }'
+    )
+    assert parse(tmp_path, lock) == [Dep("npm", "a", "1.0.0", "bun.lock")]
+
+
+def test_bun_lock_escaped_backslash_then_closing_quote(tmp_path: Path) -> None:
+    lock = tmp_path / "bun.lock"
+    lock.write_text('{ "packages": { "a": ["a@1.0.0", "", { "note": "end\\\\", },], } }')
+    assert strip_trailing_commas(lock.read_text()) == (
+        '{ "packages": { "a": ["a@1.0.0", "", { "note": "end\\\\" }] } }'
+    )
+    assert parse(tmp_path, lock) == [Dep("npm", "a", "1.0.0", "bun.lock")]
 
 
 def test_package_lock_nested_node_modules_name() -> None:

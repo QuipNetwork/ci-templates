@@ -114,8 +114,12 @@ def _strip_trailing_commas(text: str) -> str:
     escaped = False
     for index, char in enumerate(text):
         if in_string:
-            escaped = char == "\\" and not escaped
-            in_string = in_string and (char != '"' or escaped)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
         elif char == '"':
             in_string = True
         elif char == ",":
