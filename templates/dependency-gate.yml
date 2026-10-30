@@ -1,7 +1,7 @@
 # Dependency gate: blocks stable tags that ship prerelease or too-new dependencies.
 # Docs: https://gitlab.com/quip.network/ci-templates
 .dep-gate-base:
-  image: registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.0.0
+  image: registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.0
   tags: [docker, amd64]
   variables:
     DEP_GATE_MIN_AGE_DAYS: "7"

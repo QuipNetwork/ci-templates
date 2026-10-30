@@ -98,11 +98,36 @@ def entry(d: Dep, commit: str = SHA_A) -> AllowEntry:
     return AllowEntry(d.ecosystem, d.name, d.version, commit, "reason")
 
 
-def test_prerelease_flagged_and_not_allowlistable() -> None:
+def test_prerelease_flagged() -> None:
     d = dep(version="1.0.0-rc1")
-    problems = run([d], FakeRegistry({d: OLD}), allowlist=[entry(d)])
+    problems = run([d], FakeRegistry({d: OLD}))
     assert kinds(problems) == ["prerelease"]
     assert problems[0].detail == "1.0.0-rc1 is a prerelease"
+
+
+def test_allowlisted_prerelease_passes() -> None:
+    d = dep("npm", "gensync", "1.0.0-beta.2", "package-lock.json")
+    registry = FakeRegistry({d: OLD}, {d: SHA_A})
+    assert run([d], registry, allowlist=[entry(d)]) == []
+
+
+def test_allowlisted_prerelease_commit_mismatch() -> None:
+    d = dep("npm", "gensync", "1.0.0-beta.2", "package-lock.json")
+    registry = FakeRegistry({d: OLD}, {d: SHA_B})
+    problems = run([d], registry, allowlist=[entry(d)])
+    assert kinds(problems) == ["allowlist-mismatch"]
+
+
+def test_allowlist_other_version_does_not_cover_prerelease() -> None:
+    d = dep("npm", "gensync", "1.0.0-beta.2", "package-lock.json")
+    other = AllowEntry("npm", "gensync", "1.0.0-beta.1", SHA_A, "r")
+    assert kinds(run([d], FakeRegistry({d: OLD}), allowlist=[other])) == ["prerelease"]
+
+
+def test_git_prerelease_not_allowlistable() -> None:
+    d = dep("git", URL, SHA_A, "pyproject.toml")
+    allow = AllowEntry("git", URL, SHA_A, SHA_A, "r")
+    assert kinds(run([d], FakeRegistry({d: OLD}), allowlist=[allow])) == ["prerelease"]
 
 
 def test_first_party_prerelease_still_flagged() -> None:

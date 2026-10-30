@@ -31,7 +31,7 @@ Add the include to the `.gitlab-ci.yml` of the project:
 ```yaml
 include:
   - project: quip.network/ci-templates
-    ref: v1.0.0
+    ref: v1.1.0
     file: templates/dependency-gate.yml
 ```
 
@@ -63,7 +63,7 @@ The command prints one job name per line, then a hint. It treats a job as a tag 
 
 ## The allowlist
 
-A release that is younger than the age limit passes only when the file `.dependency-allowlist.toml` lists it. Each entry names the exact release and the commit that built it:
+An entry in the file `.dependency-allowlist.toml` lets a release pass in two cases. The release is younger than the age limit, or it is a registry prerelease of a package that has no stable release. Each entry names the exact release and the commit that built it:
 
 ```toml
 [[allow]]
@@ -76,7 +76,7 @@ reason = "1.4.1 fails to build; advisory RUSTSEC-0000-0000 affects 1.4.1"
 
 Each entry needs all five fields. The commit has 40 lowercase hexadecimal characters. Take it from the registry (`gitHead` for npm, `.cargo_vcs_info.json` for crates) or from the upstream release tag. The gate compares it with the commit that the registry reports. If the two differ, the gate reports an `allowlist-mismatch` problem.
 
-An allowlist entry does not excuse a prerelease. Pin a stable release instead.
+Use a prerelease entry only when no stable release of the package exists. `gensync 1.0.0-beta.2` is such a case, and `@babel/core` requires it. If a stable release exists, pin it. An entry never excuses a git dependency. Pin a commit that a stable tag points to instead.
 
 ## Add a first-party name
 
@@ -96,7 +96,7 @@ With Docker, mount the repository and run the published image:
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src \
-  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.0.0 \
+  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.0 \
   dep-gate check --mode stable
 ```
 
