@@ -162,3 +162,22 @@ def test_default_subcommand_is_check(
     monkeypatch.chdir(tmp_path)
     assert cli.main(["--repo", str(git_repo), "--cache-dir", str(tmp_path / "c")]) == 0
     assert (tmp_path / "dep-gate-report" / "report.txt").exists()
+
+
+@pytest.mark.parametrize("value", ["0", "-3", "abc", "1.5"])
+def test_min_age_flag_must_be_positive_integer(
+    git_repo: Path, tmp_path: Path, fakes: list[Problem], value: str
+) -> None:
+    assert run(git_repo, tmp_path, "--min-age-days", value) == 2
+
+
+@pytest.mark.parametrize("value", ["0", "-3", "abc"])
+def test_min_age_env_must_be_positive_integer(
+    git_repo: Path,
+    tmp_path: Path,
+    fakes: list[Problem],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+) -> None:
+    monkeypatch.setenv("DEP_GATE_MIN_AGE_DAYS", value)
+    assert run(git_repo, tmp_path) == 2

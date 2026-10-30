@@ -15,6 +15,7 @@ from dep_gate.models import ConfigError, Dep
 from dep_gate.registries import Registry
 from dep_gate.report import Mode, render_text, write_codequality
 from dep_gate.versions import is_stable_tag
+from dep_gate.wiring import find_unguarded_jobs
 
 DEFAULT_MIN_AGE_DAYS = 7
 
@@ -34,11 +35,13 @@ def _build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("check", help="check dependencies (the default)")
     check.add_argument("--repo", type=Path, default=Path("."))
     check.add_argument("--mode", choices=["auto", "stable", "warn"], default="auto")
-    check.add_argument("--min-age-days", type=int, default=None)
+    check.add_argument("--min-age-days", default=None, help="integer of 1 or more")
     check.add_argument("--allowlist", type=Path, default=None)
     check.add_argument("--report-dir", type=Path, default=Path("dep-gate-report"))
     check.add_argument("--cache-dir", type=Path, default=Path(".dep-gate-cache"))
     check.add_argument("--now", default=None)
+    wiring = sub.add_parser("wiring", help="find tag jobs that can start before the gate passes")
+    wiring.add_argument("--merged-yaml", type=Path, required=True)
     return parser
 
 
@@ -53,16 +56,23 @@ def _parse_now(value: str | None) -> datetime:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _min_age_days(value: int | None) -> int:
+def _positive_int(text: str, label: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as error:
+        raise ConfigError(f"invalid {label} {text!r}: need an integer of 1 or more") from error
+    if value < 1:
+        raise ConfigError(f"invalid {label} {text!r}: need an integer of 1 or more")
+    return value
+
+
+def _min_age_days(value: str | None) -> int:
     if value is not None:
-        return value
+        return _positive_int(value, "--min-age-days")
     text = os.environ.get("DEP_GATE_MIN_AGE_DAYS", "")
     if not text:
         return DEFAULT_MIN_AGE_DAYS
-    try:
-        return int(text)
-    except ValueError as error:
-        raise ConfigError(f"invalid DEP_GATE_MIN_AGE_DAYS {text!r}") from error
+    return _positive_int(text, "DEP_GATE_MIN_AGE_DAYS")
 
 
 def _resolve_mode(requested: str, tag: str | None) -> Mode:
@@ -101,6 +111,26 @@ def _check(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+WIRING_HINT = (
+    "fix: add {job: dependency-gate, optional: true} to each job's needs, "
+    "as needs: [{job: dependency-gate, optional: true}, ...existing]"
+)
+
+
+def _wiring(args: argparse.Namespace) -> int:
+    path: Path = args.merged_yaml
+    try:
+        merged = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ConfigError(f"cannot read {path}: {error}") from error
+    unguarded = find_unguarded_jobs(merged)
+    if not unguarded:
+        sys.stdout.write("wiring ok\n")
+        return 0
+    sys.stdout.write("".join(f"{name}\n" for name in unguarded) + WIRING_HINT + "\n")
+    return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line. Returns the exit code."""
     args_in = list(sys.argv[1:] if argv is None else argv)
@@ -108,7 +138,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args_in.insert(0, "check")
     try:
         args = _build_parser().parse_args(args_in)
-        return _check(args)
+        return _wiring(args) if args.command == "wiring" else _check(args)
     except ConfigError as error:
         sys.stderr.write(f"error: {error}\n")
         return 2
