@@ -1,0 +1,35 @@
+# Dependency gate: blocks stable tags that ship prerelease or too-new dependencies.
+# Docs: https://gitlab.com/quip.network/ci-templates
+.dep-gate-base:
+  image: registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.0.0
+  tags: [docker, amd64]
+  variables:
+    DEP_GATE_MIN_AGE_DAYS: "7"
+    GIT_SUBMODULE_STRATEGY: none
+  cache:
+    key: dep-gate-published-v1
+    paths: [.dep-gate-cache/]
+    when: always
+  script:
+    - dep-gate check --report-dir dep-gate-report
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [dep-gate-report/]
+    reports:
+      codequality: dep-gate-report/codequality.json
+
+dependency-gate:
+  extends: .dep-gate-base
+  stage: .pre
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^([A-Za-z][A-Za-z0-9_]*-)*v?[0-9]+\.[0-9]+\.[0-9]+$/
+
+dependency-report:
+  extends: .dep-gate-base
+  stage: .post
+  allow_failure: true
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^([A-Za-z][A-Za-z0-9_]*-)*v?[0-9]+\.[0-9]+\.[0-9]+$/
+      when: never
+    - when: always
