@@ -42,6 +42,11 @@ def _go_escape(text: str) -> str:
     return "".join(f"!{c.lower()}" if c.isupper() else c for c in text)
 
 
+def _is_tag_dep(key: _Key) -> bool:
+    """A git Dep pinned by tag. Tags can move, so these are never cached."""
+    return key[0] == "git" and not _COMMIT.match(key[2])
+
+
 def _cache_key(key: _Key) -> str:
     ecosystem, name, version = key
     return f"{ecosystem}:{name}@{version}"
@@ -82,9 +87,11 @@ class Registry:
         pending: list[_Key] = []
         for key in keys:
             cached = cache.get(_cache_key(key))
-            if cached is not None:
+            try:
+                if cached is None:
+                    raise ValueError("no cache entry")
                 found[key] = parse_time(cached)
-            else:
+            except ValueError:
                 pending.append(key)
 
         bounds = self._crate_bounds([k for k in pending if k[0] == "cargo"])
@@ -92,7 +99,7 @@ class Registry:
         for key in pending:
             time_, exact = self._published_one(key, bounds)
             found[key] = time_
-            if time_ is not None and exact:
+            if time_ is not None and exact and not _is_tag_dep(key):
                 fresh[_cache_key(key)] = time_.isoformat()
         if fresh:
             cache.update(fresh)
@@ -104,6 +111,8 @@ class Registry:
 
     def source_commit(self, dep: Dep) -> str | None:
         """Return the commit a release was built from, or None."""
+        if not dep.resolved:
+            return None
         try:
             return self._source_commit(dep)
         except _LOOKUP_ERRORS:

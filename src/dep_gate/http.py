@@ -1,13 +1,16 @@
 """HTTP access with retries, behind a small protocol so tests can fake it."""
 
+import http.client
 import json
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
-USER_AGENT = "dep-gate/0.1 (+https://gitlab.com/quip.network)"
+USER_AGENT = "quip-dep-gate (ops@quip.network)"
+AUTH_HEADERS = frozenset({"authorization", "private-token", "job-token"})
 TIMEOUT_SECONDS = 20
 MAX_RETRIES = 3
 BACKOFF_START_SECONDS = 1.0
@@ -38,6 +41,18 @@ def _retry_after(value: str | None) -> float | None:
     return min(float(value.strip()), RETRY_AFTER_CAP_SECONDS)
 
 
+class _NoCrossHostAuthRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse a redirect to another host when the request carries a credential."""
+
+    def redirect_request(  # type: ignore[no-untyped-def]
+        self, req, fp, code, msg, headers, newurl
+    ):
+        sent_auth = any(name.lower() in AUTH_HEADERS for name, _ in req.header_items())
+        if sent_auth and urlsplit(newurl).netloc != urlsplit(req.full_url).netloc:
+            raise LookupFailed(req.full_url, "refused redirect to another host with credentials")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class UrllibHttp:
     """Http implementation on urllib. Retries 429 and 5xx with exponential backoff."""
 
@@ -61,7 +76,8 @@ class UrllibHttp:
             retry_after: float | None = None
             try:
                 request = urllib.request.Request(url, headers=merged)
-                with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+                opener = urllib.request.build_opener(_NoCrossHostAuthRedirect)
+                with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
                     data: bytes = response.read()
                     return data
             except urllib.error.HTTPError as exc:
@@ -72,7 +88,7 @@ class UrllibHttp:
                     raise LookupFailed(url, f"HTTP {status}") from exc
                 if attempt == MAX_RETRIES:
                     raise LookupFailed(url, f"HTTP {status} after {MAX_RETRIES} retries") from exc
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
                 raise LookupFailed(url, str(exc)) from exc
             self._sleep(retry_after if retry_after is not None else delay)
             delay = min(delay * 2, BACKOFF_CAP_SECONDS)

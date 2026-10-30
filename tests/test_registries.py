@@ -172,7 +172,7 @@ def test_crates_user_agent_header(tmp_path: Path) -> None:
     http = FakeHttp({batch_url("serde"): crates_batch(("serde", old))})
     make(tmp_path, http).published([dep("cargo", "serde", "1.0.200")])
     headers = http.headers[0] or {}
-    assert "dep-gate" in headers["User-Agent"]
+    assert headers["User-Agent"] == "quip-dep-gate (ops@quip.network)"
 
 
 def test_pypi_earliest_upload(tmp_path: Path) -> None:
@@ -358,8 +358,9 @@ def test_git_tag_dep_resolves_through_tag(tmp_path: Path) -> None:
 
 class _State:
     status = 429
-    headers_out: dict[str, str] = {}  # noqa: RUF012
+    headers_out: dict[str, str] = {}
     body = b"{}"
+    declared_length: int | None = None
     hits = 0
 
 
@@ -371,7 +372,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(self.state.status)
         for k, v in self.state.headers_out.items():
             self.send_header(k, v)
-        self.send_header("Content-Length", str(len(self.state.body)))
+        self.send_header("Content-Length", str(self.state.declared_length or len(self.state.body)))
         self.end_headers()
         self.wfile.write(self.state.body)
 
@@ -391,7 +392,11 @@ class _Server:
         self.state.status = status
         self.state.headers_out = headers or {}
         self.state.body = body
-        return f"http://127.0.0.1:{self._httpd.server_address[1]}/x"
+        return f"http://127.0.0.1:{self.port}/x"
+
+    @property
+    def port(self) -> int:
+        return int(self._httpd.server_address[1])
 
 
 @pytest.fixture
@@ -445,3 +450,50 @@ def test_http_bad_json_raises_lookup_failed(server: _Server) -> None:
     url = server(200, body=b"not json")
     with pytest.raises(LookupFailed):
         UrllibHttp(sleep=lambda _s: None).get_json(url)
+
+
+def test_http_incomplete_read_raises_lookup_failed(server: _Server) -> None:
+    url = server(200, body=b"{}")
+    server.state.declared_length = 100
+    with pytest.raises(LookupFailed):
+        UrllibHttp(sleep=lambda _s: None).get_json(url)
+
+
+def test_http_auth_header_not_sent_across_hosts(server: _Server) -> None:
+    url = server(302, {"Location": f"http://localhost:{server.port}/y"})
+    with pytest.raises(LookupFailed, match="redirect"):
+        UrllibHttp(sleep=lambda _s: None).get_json(url, {"PRIVATE-TOKEN": "secret"})
+    assert server.state.hits == 1
+
+
+class _NoCallHttp:
+    def get_json(self, url: str, headers: Mapping[str, str] | None = None) -> Any:
+        raise AssertionError(f"unexpected call {url}")
+
+    def get_bytes(self, url: str) -> bytes:
+        raise AssertionError(f"unexpected call {url}")
+
+
+def test_source_commit_unresolved_makes_no_call(tmp_path: Path) -> None:
+    reg = Registry(_NoCallHttp(), FakeGit(), tmp_path, NOW, MIN_AGE)
+    assert reg.source_commit(dep("npm", "pkg", "^1", resolved=False)) is None
+
+
+def test_corrupt_cached_time_is_a_miss(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "published.json").write_text(json.dumps({"pypi:pkg@1.0": "not a time"}))
+    url = "https://pypi.org/pypi/pkg/1.0/json"
+    http = FakeHttp({url: {"urls": [{"upload_time_iso_8601": "2026-10-15T07:04:41Z"}]}})
+    d = dep("pypi", "pkg", "1.0")
+    assert make(tmp_path, http).published([d])[d] == utc(2026, 10, 15, 7, 4, 41)
+    assert http.calls == [url]
+
+
+def test_tag_git_dep_not_cached_under_tag(tmp_path: Path) -> None:
+    when = utc(2024, 1, 2, 3, 4, 5)
+    git = FakeGit(tags={"v1.0.0": SHA}, dates={SHA: when})
+    d = dep("git", "https://github.com/o/r", "v1.0.0")
+    assert make(tmp_path, FakeHttp(), git).published([d])[d] == when
+    cache = tmp_path / "cache" / "published.json"
+    assert not cache.exists() or "git:https://github.com/o/r@v1.0.0" not in cache.read_text()
