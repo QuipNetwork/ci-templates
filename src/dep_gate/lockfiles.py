@@ -28,10 +28,10 @@ _SUPPORTED_NAMES = frozenset(
 )
 
 _REQUIREMENT = re.compile(
-    r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9.!+_-]*)\s*$"
+    r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9.!+_-]*)(?:[\s;\\].*)?$"
 )
 _SPECIFIER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*)$")
-_CLAUSE = re.compile(r"^(===|==|~=|>=|<=|>|<)\s*([A-Za-z0-9][A-Za-z0-9.!+_*-]*)$")
+_CLAUSE = re.compile(r"^(===|==|~=|>=|>)\s*([A-Za-z0-9][A-Za-z0-9.!+_*-]*)$")
 _GITLINK = re.compile(r"^160000 commit ([0-9a-f]{40})\t")
 
 
@@ -103,7 +103,8 @@ def _parse_package_lock(text: str, manifest: str) -> list[Dep]:
         resolved = entry.get("resolved", "")
         if not marker or entry.get("link") or not resolved.startswith("http"):
             continue
-        deps.append(Dep("npm", name, entry["version"], manifest))
+        # An aliased install has a path name that differs from the real package name.
+        deps.append(Dep("npm", entry.get("name", name), entry["version"], manifest))
     return deps
 
 
@@ -156,6 +157,8 @@ def _parse_cargo_lock(text: str, manifest: str) -> list[Dep]:
         if source is None:
             continue
         if source.startswith("git+"):
+            if "#" not in source:
+                raise ConfigError(f"git source without commit: {package['name']}")
             deps.append(_git_source(source, manifest))
         else:
             deps.append(Dep("cargo", package["name"], package["version"], manifest))
@@ -212,7 +215,7 @@ def _parse_go_mod(text: str, manifest: str) -> list[Dep]:
 def _parse_requirements(text: str, manifest: str) -> list[Dep]:
     deps: list[Dep] = []
     for raw in text.splitlines():
-        line = raw.split(" #", 1)[0].split(";", 1)[0].strip()
+        line = raw.split(" #", 1)[0].strip()
         match = _REQUIREMENT.match(line)
         if match:
             deps.append(Dep("pypi", normalize_pypi(match.group(1)), match.group(2), manifest))
@@ -257,7 +260,9 @@ def _parse_foundry(path: Path, text: str, manifest: str) -> list[Dep]:
     locked: set[str] = set()
     soldeer = path.parent / "soldeer.lock"
     if soldeer.exists():
-        locked = {entry["name"] for entry in tomllib.loads(soldeer.read_text())["dependencies"]}
+        locked = {
+            entry["name"] for entry in tomllib.loads(soldeer.read_text()).get("dependencies", [])
+        }
     deps: list[Dep] = []
     for name, spec in tomllib.loads(text).get("dependencies", {}).items():
         if name in locked or not isinstance(spec, dict) or "git" not in spec:
@@ -275,7 +280,7 @@ def _parse_gitmodules(repo: Path, text: str, manifest: str) -> list[Dep]:
     for section in parser.sections():
         submodule_path = parser.get(section, "path")
         tree = subprocess.run(
-            ["git", "-C", str(repo), "ls-tree", "HEAD", submodule_path],
+            ["git", "-C", str(repo), "ls-tree", "HEAD", "--", submodule_path],
             check=True,
             capture_output=True,
             text=True,

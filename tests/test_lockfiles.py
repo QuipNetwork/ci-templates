@@ -71,7 +71,7 @@ def test_package_lock_link_skipped() -> None:
     names = [dep.name for dep in parse_fixture("package-lock", "package-lock.json")]
     assert "linked" not in names
     assert "no-resolved" not in names
-    assert names == ["@astrojs/check", "astro", "clsx", "react", "a", "@s/b"]
+    assert names == ["@astrojs/check", "astro", "clsx", "react", "a", "@s/b", "string-width"]
 
 
 def test_cargo_lock_git_source() -> None:
@@ -239,3 +239,67 @@ def test_discover_ignores_untracked_and_node_modules(git_repo: Path) -> None:
         path.write_text("")
     run_git(git_repo, "add", *tracked)
     assert discover(git_repo) == [git_repo / "go.mod", git_repo / "sub" / "requirements-dev.txt"]
+
+
+def test_package_lock_alias_uses_real_name() -> None:
+    deps = parse_fixture("package-lock", "package-lock.json")
+    assert Dep("npm", "string-width", "4.2.3", "package-lock.json") in deps
+    assert "string-width-cjs" not in [dep.name for dep in deps]
+
+
+def test_soldeer_lock_without_dependencies(tmp_path: Path) -> None:
+    (tmp_path / "soldeer.lock").write_text("")
+    (tmp_path / "foundry.toml").write_text(
+        '[dependencies]\nx = { git = "https://github.com/a/b", rev = "abc" }\n'
+    )
+    assert parse(tmp_path, tmp_path / "soldeer.lock") == []
+    assert parse(tmp_path, tmp_path / "foundry.toml") == [
+        Dep("git", "https://github.com/a/b", "abc", "foundry.toml")
+    ]
+
+
+def test_gitmodules_path_starting_with_dash(git_repo: Path) -> None:
+    (git_repo / ".gitmodules").write_text(
+        '[submodule "x"]\n\tpath = --help\n\turl = https://github.com/a/b\n'
+    )
+    assert parse(git_repo, git_repo / ".gitmodules") == []
+
+
+def test_requirements_hash_pinned_lines(tmp_path: Path) -> None:
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "alpha==1.0 \\\n"
+        "    --hash=sha256:aaa \\\n"
+        "    --hash=sha256:bbb\n"
+        "beta==2.0 --hash=sha256:ccc\n"
+        'gamma==3.0; python_version < "3.9"\n'
+        "delta==4.0  # pinned\n"
+        "epsilon==5.0\\\n"
+        "    --hash=sha256:ddd\n"
+    )
+    assert parse(tmp_path, requirements) == [
+        Dep("pypi", "alpha", "1.0", "requirements.txt"),
+        Dep("pypi", "beta", "2.0", "requirements.txt"),
+        Dep("pypi", "gamma", "3.0", "requirements.txt"),
+        Dep("pypi", "delta", "4.0", "requirements.txt"),
+        Dep("pypi", "epsilon", "5.0", "requirements.txt"),
+    ]
+
+
+def test_pyproject_upper_bound_rc_not_flagged(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        '[project]\nname = "x"\n'
+        'dependencies = ["a<2.0rc1", "b<=2.0rc1", "c!=2.0rc1", "d>=1.0rc1"]\n'
+    )
+    assert parse(tmp_path, pyproject) == [Dep("pypi", "d", "1.0rc1", "pyproject.toml", False)]
+
+
+def test_cargo_git_source_without_commit_raises(tmp_path: Path) -> None:
+    lock = tmp_path / "Cargo.lock"
+    lock.write_text(
+        '[[package]]\nname = "nosha"\nversion = "1.0.0"\n'
+        'source = "git+https://github.com/a/b?branch=main"\n'
+    )
+    with pytest.raises(ConfigError, match="git source without commit: nosha"):
+        parse(tmp_path, lock)
