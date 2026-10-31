@@ -7,7 +7,7 @@ cargo = [
   "quip-solver-conformance", "quip-solver-cpu", "quip-solver-cuda", "quip-solver-metal", "quip-solver-ane",
   "quip-coordinator", "quip-mock-miner", "quip-solver-exec", "quantum-validation", "quip-transaction-crypto",
   "quip-transaction-crypto-core", "quip-transaction-crypto-wasm", "xqvm", "xqasm", "isingmark", "quip-miner-cpu",
-  "quip-anchor", "quip-node-manager", "quip-id",
+  "quip-anchor", "quip-node-manager", "quip-id", "ising-generators",
 ]
 pypi = [
   "hashsigs", "pqhybridsign", "quip-solver-core", "quip-solver-dwave", "quip-msa", "quip-signer",

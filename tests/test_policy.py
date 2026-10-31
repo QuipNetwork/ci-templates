@@ -367,6 +367,7 @@ def test_load_first_party_packaged_default() -> None:
     first_party = load_first_party()
     assert "@quip.network" in first_party.npm_scopes
     assert "quip-id" in first_party.names["cargo"]
+    assert "ising-generators" in first_party.names["cargo"]
     assert first_party.contains(dep("go", "gitlab.com/quip.network/x", "v1.0.0", "go.sum"))
     assert not first_party.contains(dep("cargo", "serde"))
 
