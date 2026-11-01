@@ -24,6 +24,8 @@ The template `templates/dependency-gate.yml` defines two jobs.
 
 A tag with a suffix, such as `v1.2.0-rc1`, is not a stable release. That tag gets the report job and the warning mode. The gate writes `dep-gate-report/report.txt` and a Code Quality report on every run.
 
+Both jobs clear `before_script` and `after_script`, so the `default:` scripts of a project do not run in the gate image.
+
 ## Add the gate to a project
 
 Add the include to the `.gitlab-ci.yml` of the project:
@@ -31,11 +33,30 @@ Add the include to the `.gitlab-ci.yml` of the project:
 ```yaml
 include:
   - project: quip.network/ci-templates
-    ref: v1.1.0
+    ref: v1.1.1
     file: templates/dependency-gate.yml
 ```
 
 The project must also run pipelines for tags and for merge requests. If the project uses `workflow:rules`, add `- if: $CI_COMMIT_TAG` and `- if: $CI_PIPELINE_SOURCE == "merge_request_event"`.
+
+## A project with no other tag job
+
+GitLab creates no pipeline when every job that matches is in the `.pre` or `.post` stage. If no other job of the project runs on a stable tag, the gate never runs, because the tag gets no pipeline.
+
+In that case, move the gate into a stage that the project defines:
+
+```yaml
+dependency-gate:
+  stage: check
+```
+
+Use the first stage of the project, so that the gate still runs before every other job. To find the projects that need this change, run the audit:
+
+```sh
+scripts/audit-tag-pipelines.sh quip.network
+```
+
+The script needs `glab` and `jq`. For each project in the group that includes the gate, it simulates the default-branch configuration on the newest stable tag of the project. It prints `EMPTY` for a project whose tag gets no pipeline, and it exits with status 1 if it finds one.
 
 ## The needs wiring rule
 
@@ -96,7 +117,7 @@ With Docker, mount the repository and run the published image:
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src \
-  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.0 \
+  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.1 \
   dep-gate check --mode stable
 ```
 
