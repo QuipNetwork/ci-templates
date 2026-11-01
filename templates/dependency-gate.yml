@@ -6,6 +6,9 @@
   variables:
     DEP_GATE_MIN_AGE_DAYS: "7"
     GIT_SUBMODULE_STRATEGY: none
+  # A project's default: scripts would run here, in an image without their tools.
+  before_script: []
+  after_script: []
   cache:
     key: dep-gate-published-v1
     paths: [.dep-gate-cache/]
