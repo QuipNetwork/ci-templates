@@ -3,10 +3,11 @@ git_prefixes = ["https://gitlab.com/quip.network/", "https://github.com/quipnetw
 
 [names]
 cargo = [
-  "hashsigs-rs", "hashsigs-rs-py", "pqhybridsign", "quip-proto", "quip-protocol", "quip-solver-core",
+  "hashsigs-rs", "hashsigs-rs-py", "pqhybridsign", "pqhybridsign-abi", "pqhybridsign-core",
+  "pqhybridsign-shrincs", "quip-proto", "quip-protocol", "quip-solver-core",
   "quip-solver-conformance", "quip-solver-cpu", "quip-solver-cuda", "quip-solver-metal", "quip-solver-ane",
   "quip-coordinator", "quip-mock-miner", "quip-solver-exec", "quantum-validation", "quip-transaction-crypto",
-  "quip-transaction-crypto-core", "quip-transaction-crypto-wasm", "xqvm", "xqasm", "isingmark", "quip-miner-cpu",
+  "quip-transaction-crypto-core", "quip-transaction-crypto-wasm", "xqvm", "xqasm", "isingmark", "ising-generators", "quip-miner-cpu",
   "quip-anchor", "quip-node-manager", "quip-id",
 ]
 pypi = [
