@@ -19,3 +19,10 @@ def test_template_image_tag_matches_package_version() -> None:
     match = re.search(r"^\s*image: \S+/dep-gate:(\S+)$", TEMPLATE.read_text(), re.MULTILINE)
     assert match is not None
     assert match.group(1) == f"v{dep_gate.__version__}"
+
+
+def test_base_job_resets_inherited_scripts() -> None:
+    """A project's ``default:`` scripts would run in the dep-gate image, which lacks their tools."""
+    base = TEMPLATE.read_text().split("\ndependency-gate:")[0]
+    assert re.search(r"^  before_script: \[\]$", base, re.MULTILINE)
+    assert re.search(r"^  after_script: \[\]$", base, re.MULTILINE)
