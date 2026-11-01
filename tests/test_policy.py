@@ -371,6 +371,14 @@ def test_load_first_party_packaged_default() -> None:
     assert not first_party.contains(dep("cargo", "serde"))
 
 
+@pytest.mark.parametrize(
+    "crate", ["ising-generators", "pqhybridsign-abi", "pqhybridsign-core", "pqhybridsign-shrincs"]
+)
+def test_packaged_default_has_published_workspace_crates(crate: str) -> None:
+    """Crates that quip-solver-core and pqhybridsign publish to crates.io."""
+    assert load_first_party().contains(dep("cargo", crate))
+
+
 def test_load_first_party_custom_file(tmp_path: Path) -> None:
     path = tmp_path / "fp.toml"
     path.write_text('npm_scopes = ["@a"]\ngit_prefixes = []\n[names]\npypi = ["Foo_Bar"]\n')
