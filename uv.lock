@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-10-23T07:53:55.350171272Z"
+exclude-newer = "2026-10-25T03:57:58.991197455Z"
 exclude-newer-span = "P1W"
 
 [[package]]
@@ -85,7 +85,7 @@ wheels = [
 
 [[package]]
 name = "dep-gate"
-version = "1.1.0"
+version = "1.1.1"
 source = { editable = "." }
 
 [package.dev-dependencies]

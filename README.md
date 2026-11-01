@@ -31,7 +31,7 @@ Add the include to the `.gitlab-ci.yml` of the project:
 ```yaml
 include:
   - project: quip.network/ci-templates
-    ref: v1.1.0
+    ref: v1.1.1
     file: templates/dependency-gate.yml
 ```
 
@@ -96,7 +96,7 @@ With Docker, mount the repository and run the published image:
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src \
-  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.0 \
+  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.1 \
   dep-gate check --mode stable
 ```
 
