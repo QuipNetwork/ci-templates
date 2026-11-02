@@ -165,3 +165,41 @@ def test_unparsed_shape_exits_2(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="no job properties found"):
         find_unguarded_jobs(path.read_text())
     assert main(["wiring", "--merged-yaml", str(path)]) == 2
+
+
+def test_schedule_only_rules_ignored() -> None:
+    merged = 'nightly:\n  rules:\n  - if: $CI_PIPELINE_SOURCE == "schedule"\n  needs:\n  - build\n'
+    assert find_unguarded_jobs(merged) == []
+
+
+def test_only_schedules_ignored() -> None:
+    merged = "nightly:\n  only:\n  - schedules\n  needs:\n  - build\n"
+    assert find_unguarded_jobs(merged) == []
+
+
+def test_schedule_or_tag_rule_detected() -> None:
+    merged = (
+        "publish:\n  rules:\n"
+        '  - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_COMMIT_TAG\n'
+        "  needs:\n  - build\n"
+    )
+    assert find_unguarded_jobs(merged) == ["publish"]
+
+
+def test_schedule_or_other_condition_detected() -> None:
+    merged = (
+        "publish:\n  rules:\n"
+        '  - if: $CI_PIPELINE_SOURCE == "schedule" || $RELEASE == "true"\n'
+        "  needs:\n  - build\n"
+    )
+    assert find_unguarded_jobs(merged) == ["publish"]
+
+
+def test_schedule_rule_and_bare_rule_detected() -> None:
+    merged = (
+        "publish:\n  rules:\n"
+        '  - if: $CI_PIPELINE_SOURCE == "schedule"\n'
+        "  - when: manual\n"
+        "  needs:\n  - build\n"
+    )
+    assert find_unguarded_jobs(merged) == ["publish"]

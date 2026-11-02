@@ -33,7 +33,7 @@ Add the include to the `.gitlab-ci.yml` of the project:
 ```yaml
 include:
   - project: quip.network/ci-templates
-    ref: v1.1.2
+    ref: v1.1.3
     file: templates/dependency-gate.yml
 ```
 
@@ -80,11 +80,11 @@ glab api "projects/<group>%2F<project>/ci/lint?dry_run=true&include_jobs=true&re
 dep-gate wiring --merged-yaml merged.yml
 ```
 
-The command prints one job name per line, then a hint. It treats a job as a tag job when its `rules` mention `CI_COMMIT_TAG` or it uses `only: tags`. It skips hidden jobs (names that start with a dot) and the two gate jobs.
+The command prints one job name per line, then a hint. It treats a job as a tag job when its `rules` mention `CI_COMMIT_TAG` or it uses `only: tags`. It does not treat a job as a tag job when every rule limits it to branches, merge requests, or schedules. It skips hidden jobs (names that start with a dot) and the two gate jobs.
 
 ## The allowlist
 
-An entry in the file `.dependency-allowlist.toml` lets a release pass in two cases. The release is younger than the age limit, or it is a registry prerelease of a package that has no stable release. Each entry names the exact release and the commit that built it:
+An entry in the file `.dependency-allowlist.toml` lets a release pass in two cases. The release is younger than the age limit, or the release is a registry prerelease of a package that has no stable release. Each entry names the exact release and the commit that built it:
 
 ```toml
 [[allow]]
@@ -117,7 +117,7 @@ With Docker, mount the repository and run the published image:
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src \
-  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.2 \
+  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.3 \
   dep-gate check --mode stable
 ```
 

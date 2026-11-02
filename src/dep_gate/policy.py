@@ -56,7 +56,8 @@ class FirstParty:
                 url = normalize_git_url(dep.name)
             except ValueError:
                 return False
-            return url.startswith(self.git_prefixes)
+            # Host and namespace names are case-insensitive on GitHub and GitLab.
+            return url.lower().startswith(tuple(prefix.lower() for prefix in self.git_prefixes))
         return False
 
 

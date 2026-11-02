@@ -59,7 +59,7 @@ FIRST_PARTY = FirstParty(
         "pypi": frozenset({"quip-solver-core"}),
         "go": frozenset({"gitlab.com/quip.network/"}),
     },
-    git_prefixes=("https://gitlab.com/quip.network/",),
+    git_prefixes=("https://gitlab.com/quip.network/", "https://github.com/quipnetwork/"),
 )
 
 
@@ -188,6 +188,13 @@ def test_first_party_git_ssh_url() -> None:
     assert FIRST_PARTY.contains(d)
     soldeer = dep("soldeer", "quip-network/x", "1.0.0", "foundry.toml")
     assert not FIRST_PARTY.contains(soldeer)
+
+
+def test_first_party_git_prefix_ignores_case() -> None:
+    github = dep("git", "https://github.com/QuipNetwork/polkadot-sdk", SHA_A, "Cargo.lock")
+    gitlab = dep("git", "https://gitlab.com/Quip.Network/x.git", SHA_A, "Cargo.lock")
+    assert FIRST_PARTY.contains(github)
+    assert FIRST_PARTY.contains(gitlab)
 
 
 def test_git_dep_on_stable_tag_passes() -> None:
