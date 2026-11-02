@@ -60,6 +60,7 @@ _RULE_START = re.compile(r"^(\s*)-(?:\s|$)")
 _BRANCH_OR_MR = re.compile(
     r"CI_COMMIT_BRANCH|CI_MERGE_REQUEST_|CI_PIPELINE_SOURCE\s*==\s*[\"']merge_request_event[\"']"
 )
+_SCHEDULE = re.compile(r"CI_PIPELINE_SOURCE\s*==\s*[\"']schedule[\"']")
 _ONLY_NON_TAG = frozenset(
     {
         "branches",
@@ -95,12 +96,17 @@ def _split_rules(text: str) -> list[str]:
 
 
 def _rule_can_run_on_tag(rule: str) -> bool:
-    """A rule can match a tag unless its ``if:`` limits it to branches or merge requests."""
+    """A rule can match a tag unless its ``if:`` limits it to branches, MRs, or schedules."""
     match = re.search(r"(?m)(?:^|[\s-])if:\s*(.*)$", rule)
     if match is None:
         return True  # A rule without an ``if:`` matches every pipeline.
     expression = match.group(1)
-    return "CI_COMMIT_TAG" in expression or not _BRANCH_OR_MR.search(expression)
+    if "CI_COMMIT_TAG" in expression:
+        return True
+    # A schedule test limits the rule only when no ``||`` offers another way to match.
+    if _SCHEDULE.search(expression) and "||" not in expression:
+        return False
+    return not _BRANCH_OR_MR.search(expression)
 
 
 def _only_can_run_on_tag(text: str) -> bool:
