@@ -33,7 +33,7 @@ Add the include to the `.gitlab-ci.yml` of the project:
 ```yaml
 include:
   - project: quip.network/ci-templates
-    ref: v1.1.2
+    ref: v1.1.3
     file: templates/dependency-gate.yml
 ```
 
@@ -84,7 +84,7 @@ The command prints one job name per line, then a hint. It treats a job as a tag 
 
 ## The allowlist
 
-An entry in the file `.dependency-allowlist.toml` lets a release pass in two cases. The release is younger than the age limit, or it is a registry prerelease of a package that has no stable release. Each entry names the exact release and the commit that built it:
+An entry in the file `.dependency-allowlist.toml` lets a release pass in two cases. The release is younger than the age limit, or the release is a registry prerelease of a package that has no stable release. Each entry names the exact release and the commit that built it:
 
 ```toml
 [[allow]]
@@ -117,7 +117,7 @@ With Docker, mount the repository and run the published image:
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src \
-  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.2 \
+  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.3 \
   dep-gate check --mode stable
 ```
 
