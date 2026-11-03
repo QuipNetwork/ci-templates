@@ -1,5 +1,6 @@
 """Tests for lockfile discovery and parsing."""
 
+import json
 import shutil
 from pathlib import Path
 
@@ -70,8 +71,19 @@ def test_package_lock_nested_node_modules_name() -> None:
 def test_package_lock_link_skipped() -> None:
     names = [dep.name for dep in parse_fixture("package-lock", "package-lock.json")]
     assert "linked" not in names
-    assert "no-resolved" not in names
-    assert names == ["@astrojs/check", "astro", "clsx", "react", "a", "@s/b", "string-width"]
+    assert "bundled" not in names
+    assert "file-dep" not in names
+    assert "code-frame" not in names
+    assert names == [
+        "@astrojs/check",
+        "astro",
+        "clsx",
+        "netlify-cli",
+        "react",
+        "a",
+        "@s/b",
+        "string-width",
+    ]
 
 
 def test_cargo_lock_git_source() -> None:
@@ -303,3 +315,86 @@ def test_cargo_git_source_without_commit_raises(tmp_path: Path) -> None:
     )
     with pytest.raises(ConfigError, match="git source without commit: nosha"):
         parse(tmp_path, lock)
+
+
+def write_package_lock(tmp_path: Path, packages: dict[str, dict[str, object]]) -> list[Dep]:
+    lock = tmp_path / "package-lock.json"
+    lock.write_text(json.dumps({"lockfileVersion": 3, "packages": {"": {}, **packages}}))
+    return parse(tmp_path, lock)
+
+
+def test_package_lock_version_1_raises(tmp_path: Path) -> None:
+    lock = tmp_path / "package-lock.json"
+    lock.write_text('{"lockfileVersion": 1, "dependencies": {}}')
+    with pytest.raises(
+        ConfigError,
+        match="unsupported package-lock.json lockfileVersion 1: package-lock.json; "
+        "regenerate it with npm 7 or newer",
+    ):
+        parse(tmp_path, lock)
+
+
+def test_package_lock_url_and_git_resolved(tmp_path: Path) -> None:
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    deps = write_package_lock(
+        tmp_path,
+        {
+            "node_modules/tarball": {
+                "version": "1.0.0",
+                "resolved": "https://example.com/tarball-1.0.0.tgz",
+            },
+            "node_modules/viassh": {
+                "version": "1.0.0",
+                "resolved": f"git+ssh://git@github.com/o/viassh.git#{sha}",
+            },
+            "node_modules/viahttps": {
+                "version": "1.0.0",
+                "resolved": f"git+https://github.com/o/viahttps.git#{sha}",
+            },
+            "node_modules/viagit": {
+                "version": "1.0.0",
+                "resolved": f"git://github.com/o/viagit.git#{sha}",
+            },
+            "node_modules/viascp": {
+                "version": "1.0.0",
+                "resolved": f"git@github.com:o/viascp.git#{sha}",
+            },
+            "node_modules/viashort": {
+                "version": "1.0.0",
+                "resolved": f"github:o/viashort#{sha}",
+            },
+        },
+    )
+    assert deps == [
+        Dep("url", "tarball", "https://example.com/tarball-1.0.0.tgz", "package-lock.json"),
+        Dep("git", "https://github.com/o/viassh", sha, "package-lock.json"),
+        Dep("git", "https://github.com/o/viahttps", sha, "package-lock.json"),
+        Dep("git", "https://github.com/o/viagit", sha, "package-lock.json"),
+        Dep("git", "https://github.com/o/viascp", sha, "package-lock.json"),
+        Dep("git", "https://github.com/o/viashort", sha, "package-lock.json"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"version": "1.0.0", "resolved": "git+ssh://git@github.com/o/r.git"},
+        {"version": "1.0.0", "resolved": "ftp://example.com/x.tgz"},
+        {"version": "1.0.0"},
+    ],
+)
+def test_package_lock_unclassifiable_entry_raises(tmp_path: Path, entry: dict[str, object]) -> None:
+    with pytest.raises(ConfigError, match=r"package-lock\.json.*node_modules/bad"):
+        write_package_lock(tmp_path, {"node_modules/bad": entry})
+
+
+def test_package_lock_missing_resolved_skipped_under_shrinkwrap_or_bundle(tmp_path: Path) -> None:
+    registry = "https://registry.npmjs.org/@s/a/-/a-1.0.0.tgz"
+    assert write_package_lock(
+        tmp_path,
+        {
+            "node_modules/@s/a": {"version": "1.0.0", "resolved": registry, "hasShrinkwrap": True},
+            "node_modules/@s/a/node_modules/b/node_modules/c": {"version": "1.0.0"},
+            "node_modules/d": {"version": "1.0.0", "inBundle": True},
+        },
+    ) == [Dep("npm", "@s/a", "1.0.0", "package-lock.json")]

@@ -96,15 +96,57 @@ def _dispatch(repo: Path, path: Path, text: str, manifest: str) -> list[Dep]:
     raise ConfigError(f"not a recognized lockfile: {manifest}")
 
 
+_NPM_GIT_PREFIXES = ("git+", "git:", "git@", "github:")
+_NODE_MODULES = "/node_modules/"
+
+
+def _npm_git_dep(spec: str, manifest: str, entry: str) -> Dep:
+    """Build a git Dep from an npm git spec of the form <repo>#<commit>."""
+    repo, marker, ref = spec.partition("#")
+    if not marker or not ref:
+        raise ConfigError(f"{manifest}: git source without commit: {entry}")
+    if repo.startswith("github:"):
+        repo = f"https://github.com/{repo[len('github:') :]}"
+    return Dep("git", normalize_git_url(repo), ref, manifest)
+
+
+def _has_shrinkwrap_ancestor(key: str, packages: dict[str, Any]) -> bool:
+    """True when a package that ships its own npm-shrinkwrap.json contains this entry."""
+    for match in re.finditer(_NODE_MODULES, key):
+        if packages.get(key[: match.start()], {}).get("hasShrinkwrap"):
+            return True
+    return False
+
+
 def _parse_package_lock(text: str, manifest: str) -> list[Dep]:
+    packages = json.loads(text).get("packages")
+    if packages is None:
+        raise ConfigError(
+            f"unsupported package-lock.json lockfileVersion 1: {manifest}; "
+            "regenerate it with npm 7 or newer"
+        )
     deps: list[Dep] = []
-    for key, entry in json.loads(text).get("packages", {}).items():
+    for key, entry in packages.items():
         _, marker, name = key.rpartition("node_modules/")
-        resolved = entry.get("resolved", "")
-        if not marker or entry.get("link") or not resolved.startswith("http"):
+        resolved = entry.get("resolved")
+        if not marker or entry.get("link"):
             continue
-        # An aliased install has a path name that differs from the real package name.
-        deps.append(Dep("npm", entry.get("name", name), entry["version"], manifest))
+        if resolved is None:
+            if entry.get("inBundle") or _has_shrinkwrap_ancestor(key, packages):
+                continue
+            raise ConfigError(f"{manifest}: entry without resolved: {key}")
+        if resolved.startswith("file:"):
+            continue
+        if resolved.startswith("http"):
+            if "/-/" in resolved:
+                # An aliased install has a path name that differs from the real package name.
+                deps.append(Dep("npm", entry.get("name", name), entry["version"], manifest))
+            else:
+                deps.append(Dep("url", entry.get("name", name), resolved, manifest))
+        elif resolved.startswith(_NPM_GIT_PREFIXES):
+            deps.append(_npm_git_dep(resolved, manifest, key))
+        else:
+            raise ConfigError(f"{manifest}: unrecognized resolved {resolved!r}: {key}")
     return deps
 
 
