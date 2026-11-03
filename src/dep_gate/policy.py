@@ -144,6 +144,8 @@ def _git_problem(dep: Dep, git: GitRemote) -> tuple[ProblemKind, str] | None:
 
 
 def _early_problem(dep: Dep, git: GitRemote) -> tuple[ProblemKind, str] | None:
+    if dep.ecosystem == "url":
+        return "unverifiable", f"direct URL dependency {dep.version}"
     if dep.ecosystem == "git":
         return _git_problem(dep, git)
     if is_prerelease(dep.ecosystem, dep.version) and not _is_sonar_build(dep):

@@ -245,6 +245,22 @@ def test_git_dep_unreachable_is_unverifiable() -> None:
     assert problems[0].detail == f"cannot list tags of {URL}"
 
 
+def test_url_dep_is_unverifiable_without_registry_lookup() -> None:
+    address = "https://example.com/pkg-1.0.0.tgz"
+    d = dep("url", "pkg", address, "package-lock.json")
+    registry = FakeRegistry()
+    problems = run([d], registry, FakeGit(reachable=False))
+    assert kinds(problems) == ["unverifiable"]
+    assert problems[0].detail == f"direct URL dependency {address}"
+    assert registry.published_calls == []
+
+
+def test_url_dep_is_not_excused_by_first_party_or_allowlist() -> None:
+    d = dep("url", "quip-solver-core", "https://example.com/x.tgz", "uv.lock")
+    problems = run([d], allowlist=[entry(d)])
+    assert kinds(problems) == ["unverifiable"]
+
+
 def test_too_new_not_allowlisted() -> None:
     d = dep()
     published = NOW - timedelta(days=2)

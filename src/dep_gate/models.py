@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-Ecosystem = Literal["npm", "cargo", "pypi", "go", "git", "soldeer"]
+Ecosystem = Literal["npm", "cargo", "pypi", "go", "git", "soldeer", "url"]
 ProblemKind = Literal["prerelease", "too-new", "unverifiable", "allowlist-mismatch"]
 
 

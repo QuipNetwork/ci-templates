@@ -20,7 +20,7 @@ _KIND_ORDER: tuple[ProblemKind, ...] = (
 _TITLES: dict[ProblemKind, str] = {
     "prerelease": "Prerelease dependencies",
     "too-new": "Dependencies published less than {n} days ago",
-    "unverifiable": "Dependencies whose publish time could not be checked",
+    "unverifiable": "Dependencies the gate could not verify",
     "allowlist-mismatch": "Allowlist entries whose commit does not match the registry",
 }
 
@@ -34,8 +34,9 @@ _CURES: dict[ProblemKind, str] = {
         "`.dependency-allowlist.toml` with the upstream source commit and a reason."
     ),
     "unverifiable": (
-        "Rerun the job. If the problem stays, the registry does not publish the time: "
-        "pin a different source or add an allowlist entry."
+        "Rerun the job. If the problem stays, pin a registry release or a commit that a "
+        "stable tag points to. For a registry release with no publish time, you can add "
+        "an allowlist entry."
     ),
     "allowlist-mismatch": (
         "Correct the `commit` field to the upstream commit that the release was built from."
