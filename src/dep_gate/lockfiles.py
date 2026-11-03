@@ -335,12 +335,16 @@ def _parse_pyproject(path: Path, text: str, manifest: str) -> list[Dep]:
         match = _SPECIFIER.match(requirement.split(";", 1)[0].strip())
         if match is None:
             continue
-        for clause in match.group(2).split(","):
-            parsed = _CLAUSE.match(clause.strip())
+        name = normalize_pypi(match.group(1))
+        clauses = [_CLAUSE.match(clause.strip()) for clause in match.group(2).split(",")]
+        for parsed in clauses:
             if parsed and is_prerelease("pypi", parsed.group(2)):
-                name = normalize_pypi(match.group(1))
                 deps.append(Dep("pypi", name, parsed.group(2), manifest, resolved=False))
                 break
+        else:
+            only = clauses[0] if len(clauses) == 1 else None
+            if only and only.group(1) in ("==", "===") and "*" not in only.group(2):
+                deps.append(Dep("pypi", name, only.group(2), manifest))
     return deps
 
 

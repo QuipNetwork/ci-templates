@@ -535,3 +535,17 @@ def test_requirements_git_and_url_lines(tmp_path: Path) -> None:
         Dep("git", "https://github.com/o/e", "main", "requirements.txt"),
         Dep("url", "f-g", "https://example.com/f-1.0.0.tar.gz", "requirements.txt"),
     ]
+
+
+def test_pyproject_exact_stable_pin_is_resolved(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        '[project]\nname = "x"\n'
+        'dependencies = ["A_b==1.2.3", "c===2.0", "d==1.*", "e>=1.0,==1.5", "f~=1.0",'
+        ' "g==1.0rc1"]\n'
+    )
+    assert parse(tmp_path, pyproject) == [
+        Dep("pypi", "a-b", "1.2.3", "pyproject.toml"),
+        Dep("pypi", "c", "2.0", "pyproject.toml"),
+        Dep("pypi", "g", "1.0rc1", "pyproject.toml", resolved=False),
+    ]
