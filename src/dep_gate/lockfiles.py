@@ -147,6 +147,9 @@ def _parse_package_lock(text: str, manifest: str) -> list[Dep]:
         resolved = entry.get("resolved")
         name = _package_lock_name(key)
         if resolved is None:
+            # A key outside node_modules with no resolved is a local folder.
+            if "node_modules/" not in key:
+                continue
             if entry.get("inBundle") or _has_shrinkwrap_ancestor(key, packages):
                 continue
             raise ConfigError(f"{manifest}: entry without resolved: {key}")

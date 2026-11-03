@@ -578,6 +578,20 @@ def test_foundry_unrecognized_entry_raises(tmp_path: Path) -> None:
         parse(tmp_path, foundry)
 
 
+def test_package_lock_local_folder_without_resolved_is_skipped(tmp_path: Path) -> None:
+    deps = write_package_lock(
+        tmp_path,
+        {
+            "../sibling/packages/config": {
+                "name": "@x/config",
+                "version": "2.0.11",
+                "extraneous": True,
+            }
+        },
+    )
+    assert deps == []
+
+
 def test_package_lock_scoped_pin_outside_node_modules(tmp_path: Path) -> None:
     deps = write_package_lock(
         tmp_path,
@@ -610,11 +624,6 @@ def test_package_lock_remote_pin_outside_node_modules(tmp_path: Path) -> None:
         Dep("npm", "left-pad", "1.3.0", "package-lock.json"),
         Dep("url", "real-name", "https://example.com/named.tgz", "package-lock.json"),
     ]
-
-
-def test_package_lock_key_outside_node_modules_without_resolved_raises(tmp_path: Path) -> None:
-    with pytest.raises(ConfigError, match=r"package-lock\.json.*vendor/x"):
-        write_package_lock(tmp_path, {"vendor/x": {"version": "1.0.0"}})
 
 
 def test_package_lock_workspace_member_behind_link_is_skipped(tmp_path: Path) -> None:
