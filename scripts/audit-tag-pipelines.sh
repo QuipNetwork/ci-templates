@@ -24,6 +24,11 @@ while IFS=$'\t' read -r id project branch; do
     status=1
     continue
   }
+  if [ -z "$merged" ]; then
+    printf 'ERROR  %s: lint returned no merged_yaml\n' "$project"
+    status=1
+    continue
+  fi
   grep -q 'dep-gate check' <<<"$merged" || continue
 
   tag=$(glab api --paginate "projects/$id/repository/tags?per_page=100" </dev/null |
