@@ -15,7 +15,7 @@ SonarSource publishes every npm release with a build number after the dash, such
 
 It reads these files: `Cargo.lock`, `package-lock.json`, `bun.lock`, `uv.lock`, `pyproject.toml`, `requirements*.txt`, `go.mod`, `soldeer.lock`, `foundry.toml`, and `.gitmodules`. A repository that holds `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`, or `poetry.lock` fails with exit code 2, because the tool cannot read those files.
 
-A dependency that points to a direct download address is unverifiable, because no registry gives a publish time for it. A git pin to a branch, or to no ref, is a prerelease, because a branch is not a stable tag. If a lockfile entry has a shape that the gate cannot classify, the gate stops with exit code 2. This way, a stable tag cannot pass because a parser skipped a pin.
+No registry gives a publish time for a direct download address, so the gate reports that dependency as unverifiable. A branch is not a stable tag, so a git pin to a branch, or to no ref, counts as a prerelease. The gate stops with exit code 2 on a lockfile entry that it cannot classify. A stable tag cannot pass because a parser skipped a pin.
 
 ## The two jobs
 
