@@ -32,6 +32,7 @@ _REQUIREMENT = re.compile(
 )
 _SPECIFIER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*)$")
 _CLAUSE = re.compile(r"^(===|==|~=|>=|>)\s*([A-Za-z0-9][A-Za-z0-9.!+_*-]*)$")
+_UV_LOCAL_SOURCES = frozenset({"path", "directory", "editable", "virtual"})
 _GITLINK = re.compile(r"^160000 commit ([0-9a-f]{40})\t")
 
 
@@ -218,12 +219,18 @@ def _parse_cargo_lock(text: str, manifest: str) -> list[Dep]:
 def _parse_uv_lock(text: str, manifest: str) -> list[Dep]:
     deps: list[Dep] = []
     for package in tomllib.loads(text).get("package", []):
-        source = package.get("source", {})
+        source = package.get("source")
+        if source is None or source.keys() & _UV_LOCAL_SOURCES:
+            continue
+        name = normalize_pypi(package["name"])
         if "registry" in source:
-            name = normalize_pypi(package["name"])
             deps.append(Dep("pypi", name, package["version"], manifest))
         elif "git" in source:
             deps.append(_git_source(source["git"], manifest))
+        elif "url" in source:
+            deps.append(Dep("url", name, source["url"], manifest))
+        else:
+            raise ConfigError(f"{manifest}: unrecognized source for {package['name']}")
     return deps
 
 

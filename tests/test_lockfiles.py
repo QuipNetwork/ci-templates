@@ -486,3 +486,27 @@ def test_go_mod_versioned_local_replace_applies_only_to_that_version(tmp_path: P
 def test_go_mod_replace_without_target_version_raises(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match=r"go\.mod.*example\.com/a"):
         parse_go(tmp_path, "require example.com/a v1.0.0\nreplace example.com/a => example.com/b\n")
+
+
+def test_uv_lock_source_kinds(tmp_path: Path) -> None:
+    lock = tmp_path / "uv.lock"
+    lock.write_text(
+        "version = 1\n"
+        '[[package]]\nname = "Self"\nversion = "0.1.0"\n'
+        '[[package]]\nname = "Wheel_Url"\nversion = "1.0.0"\n'
+        'source = { url = "https://example.com/wheel-1.0.0.whl" }\n'
+        '[[package]]\nname = "p"\nversion = "1.0.0"\nsource = { path = "../p" }\n'
+        '[[package]]\nname = "d"\nversion = "1.0.0"\nsource = { directory = "../d" }\n'
+        '[[package]]\nname = "e"\nversion = "1.0.0"\nsource = { editable = "." }\n'
+        '[[package]]\nname = "v"\nversion = "1.0.0"\nsource = { virtual = "." }\n'
+    )
+    assert parse(tmp_path, lock) == [
+        Dep("url", "wheel-url", "https://example.com/wheel-1.0.0.whl", "uv.lock")
+    ]
+
+
+def test_uv_lock_unknown_source_raises(tmp_path: Path) -> None:
+    lock = tmp_path / "uv.lock"
+    lock.write_text('[[package]]\nname = "odd"\nversion = "1.0.0"\nsource = { mirror = "x" }\n')
+    with pytest.raises(ConfigError, match=r"uv\.lock.*odd"):
+        parse(tmp_path, lock)
