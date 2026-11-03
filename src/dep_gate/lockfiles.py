@@ -175,14 +175,22 @@ def _strip_trailing_commas(text: str) -> str:
 
 def _parse_bun_lock(text: str, manifest: str) -> list[Dep]:
     deps: list[Dep] = []
-    for entry in json.loads(_strip_trailing_commas(text)).get("packages", {}).values():
-        spec = entry[0]
-        registry = entry[1] if len(entry) > 1 else None
-        if registry != "" or "@workspace:" in spec:
+    for key, entry in json.loads(_strip_trailing_commas(text)).get("packages", {}).items():
+        # A git spec contains an "@" too, so split at the first "@" after the name.
+        separator = entry[0].find("@", 1)
+        if separator < 0:
+            raise ConfigError(f"{manifest}: unrecognized entry: {key}")
+        name, spec = entry[0][:separator], entry[0][separator + 1 :]
+        if spec.startswith(("workspace:", "file:", "link:")):
             continue
-        name, _, version = spec.rpartition("@")
-        if name:
-            deps.append(Dep("npm", name, version, manifest))
+        if len(entry) > 1 and entry[1] == "":
+            deps.append(Dep("npm", name, spec, manifest))
+        elif spec.startswith(("github:", "git+", "git:")):
+            deps.append(_npm_git_dep(spec, manifest, key))
+        elif spec.startswith(("http://", "https://")):
+            deps.append(Dep("url", name, spec, manifest))
+        else:
+            raise ConfigError(f"{manifest}: unrecognized source {spec!r}: {key}")
     return deps
 
 

@@ -24,6 +24,7 @@ def test_bun_lock_trailing_commas_and_workspace_skipped() -> None:
         Dep("npm", "ethers", "6.16.0", "bun.lock"),
         Dep("npm", "ox", "0.9.3", "bun.lock"),
         Dep("npm", "@adraffy/ens-normalize", "1.11.1", "bun.lock"),
+        Dep("git", "https://github.com/example/legacy-pkg", "abc1234", "bun.lock"),
     ]
 
 
@@ -398,3 +399,48 @@ def test_package_lock_missing_resolved_skipped_under_shrinkwrap_or_bundle(tmp_pa
             "node_modules/d": {"version": "1.0.0", "inBundle": True},
         },
     ) == [Dep("npm", "@s/a", "1.0.0", "package-lock.json")]
+
+
+def parse_bun(tmp_path: Path, packages: dict[str, list[object]]) -> list[Dep]:
+    lock = tmp_path / "bun.lock"
+    lock.write_text(json.dumps({"lockfileVersion": 1, "packages": packages}))
+    return parse(tmp_path, lock)
+
+
+def test_bun_lock_non_registry_specs(tmp_path: Path) -> None:
+    deps = parse_bun(
+        tmp_path,
+        {
+            "a": ["a@git+ssh://git@github.com/o/a.git#abc", {}, "o-a-abc"],
+            "b": ["@s/b@git://github.com/o/b.git#def", {}, "o-b-def"],
+            "c": ["c@https://example.com/c-1.0.0.tgz", {}, "sha"],
+            "d": ["@s/d@http://example.com/d-1.0.0.tgz", {}, "sha"],
+            "e": ["@s/e@github:o/e#v1.0.0", {}, "o-e-v1.0.0"],
+            "f": ["f@workspace:packages/f"],
+            "g": ["g@file:../g", {}],
+            "h": ["h@link:../h"],
+            "i": ["@s/i@1.0.0", "", {}, "sha"],
+        },
+    )
+    assert deps == [
+        Dep("git", "https://github.com/o/a", "abc", "bun.lock"),
+        Dep("git", "https://github.com/o/b", "def", "bun.lock"),
+        Dep("url", "c", "https://example.com/c-1.0.0.tgz", "bun.lock"),
+        Dep("url", "@s/d", "http://example.com/d-1.0.0.tgz", "bun.lock"),
+        Dep("git", "https://github.com/o/e", "v1.0.0", "bun.lock"),
+        Dep("npm", "@s/i", "1.0.0", "bun.lock"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        ["a@git+ssh://git@github.com/o/a.git", {}],
+        ["a@npm:other@1.0.0", {}],
+        ["a@ftp://example.com/a.tgz", {}],
+        ["a-no-spec"],
+    ],
+)
+def test_bun_lock_unclassifiable_entry_raises(tmp_path: Path, entry: list[object]) -> None:
+    with pytest.raises(ConfigError, match=r"bun\.lock.*a"):
+        parse_bun(tmp_path, {"a": entry})
