@@ -38,7 +38,10 @@ def test_flow_style_needs_unguarded() -> None:
 
 
 def test_job_without_needs_ok() -> None:
-    merged = f"publish:\n  stage: publish\n{TAG_RULES}  script:\n  - echo hi\n"
+    merged = (
+        "stages:\n- build\n- publish\n"
+        f"publish:\n  stage: publish\n{TAG_RULES}  script:\n  - echo hi\n"
+    )
     assert find_unguarded_jobs(merged) == []
 
 
@@ -249,6 +252,7 @@ def test_expression_limited_to_branch_mr_or_schedule_is_ignored(expression: str)
 
 def test_same_stage_job_without_needs_is_unguarded() -> None:
     merged = (
+        'stages:\n- ".pre"\n- check\n- build\n- ".post"\n'
         "dependency-gate:\n  stage: check\n  script:\n  - gate\n"
         f"publish:\n  stage: check\n{TAG_RULES}  script:\n  - echo\n"
         f"other:\n  stage: build\n{TAG_RULES}  script:\n  - echo\n"
@@ -290,3 +294,31 @@ def test_gate_without_stage_is_in_test_stage() -> None:
         f"later:\n  stage: deploy\n{TAG_RULES}  script:\n  - echo\n"
     )
     assert find_unguarded_jobs(merged) == ["publish", "unstaged"]
+
+
+def test_job_in_earlier_default_stage_is_unguarded() -> None:
+    merged = (
+        "dependency-gate:\n  script:\n  - gate\n"
+        f"early:\n  stage: .pre\n{TAG_RULES}  script:\n  - echo\n"
+        f"compile:\n  stage: build\n{TAG_RULES}  script:\n  - echo\n"
+        f"late:\n  stage: .post\n{TAG_RULES}  script:\n  - echo\n"
+    )
+    assert find_unguarded_jobs(merged) == ["early", "compile"]
+
+
+def test_declared_stage_order_is_used() -> None:
+    merged = (
+        'stages:\n- ".pre"\n- test\n- package\n- publish\n- ".post"\n'
+        "dependency-gate:\n  stage: package\n  script:\n  - gate\n"
+        f"unit:\n  stage: test\n{TAG_RULES}  script:\n  - echo\n"
+        f"release:\n  stage: publish\n{TAG_RULES}  script:\n  - echo\n"
+    )
+    assert find_unguarded_jobs(merged) == ["unit"]
+
+
+def test_job_in_undeclared_stage_is_unguarded() -> None:
+    merged = (
+        "dependency-gate:\n  stage: .pre\n  script:\n  - gate\n"
+        f"odd:\n  stage: nowhere\n{TAG_RULES}  script:\n  - echo\n"
+    )
+    assert find_unguarded_jobs(merged) == ["odd"]

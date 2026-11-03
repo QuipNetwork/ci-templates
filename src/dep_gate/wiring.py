@@ -2,9 +2,9 @@
 
 A job with a ``needs:`` list starts as soon as its listed jobs finish, so stage
 order no longer holds it behind the ``.pre`` stage. Such a job must also need
-``dependency-gate``. A job in the gate's own stage runs beside the gate, so it
-must need the gate too. The input is the merged YAML from the GitLab CI lint API,
-which is block style, so a line scanner is enough.
+``dependency-gate``. A job in the gate's stage or an earlier one runs before the
+gate finishes, so it must need the gate too. The input is the merged YAML from
+the GitLab CI lint API, which is block style, so a line scanner is enough.
 """
 
 import re
@@ -167,11 +167,34 @@ def _stage(job: dict[str, str]) -> str:
     return job.get("stage", "").strip().strip("\"'") or "test"
 
 
+_DEFAULT_STAGES = (".pre", "build", "test", "deploy", ".post")
+_STAGE_ITEM = re.compile(r"""^\s*-\s+["']?([^"'\s]+)["']?\s*$""")
+
+
+def _stage_order(merged: str) -> list[str]:
+    """The pipeline's stages in run order, from the top-level ``stages:`` list.
+
+    GitLab always runs ``.pre`` first and ``.post`` last, declared or not.
+    """
+    lines = merged.splitlines()
+    if "stages:" not in lines:
+        return list(_DEFAULT_STAGES)
+    declared = []
+    for line in lines[lines.index("stages:") + 1 :]:
+        match = _STAGE_ITEM.match(line)
+        if match is None:
+            break
+        declared.append(match.group(1))
+    middle = [stage for stage in declared if stage not in (".pre", ".post")]
+    return [".pre", *middle, ".post"]
+
+
 def find_unguarded_jobs(merged: str) -> list[str]:
     """Return names of tag jobs that can start before ``dependency-gate`` passes.
 
     A job with ``needs`` must name ``dependency-gate``. A job without ``needs`` is
-    unguarded when it sits in the gate's stage (default ``.pre``).
+    unguarded when its stage runs before or with the gate's stage (default
+    ``.pre``), or when its stage is not in the pipeline's stage list.
     A job can run on a tag unless every rule limits it to branches or merge requests.
     Raises ConfigError when no job yields a property, so an unknown shape cannot pass.
     """
@@ -179,13 +202,17 @@ def find_unguarded_jobs(merged: str) -> list[str]:
     if not any(jobs.values()):
         raise ConfigError("cannot parse merged YAML: no job properties found")
     gate = jobs.get("dependency-gate")
+    order = _stage_order(merged)
     gate_stage = _stage(gate) if gate is not None else ".pre"
+    # An unknown gate stage cannot be placed, so every stage counts as before it.
+    gate_index = order.index(gate_stage) if gate_stage in order else len(order)
     unguarded = []
     for name, job in jobs.items():
         if name.startswith(".") or name in GATE_JOBS or name in _RESERVED:
             continue
-        # A job in the gate's stage waits for the gate only through ``needs``.
-        if "needs" not in job and _stage(job) != gate_stage:
+        # A job with no ``needs`` waits for the gate only when its stage runs later.
+        stage = _stage(job)
+        if "needs" not in job and stage in order and order.index(stage) > gate_index:
             continue
         if _runs_on_tag(job) and not _GATE_NAME.search(job.get("needs", "")):
             unguarded.append(name)
