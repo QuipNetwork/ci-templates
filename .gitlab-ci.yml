@@ -38,7 +38,7 @@ test:
   extends: .uv
   stage: test
   before_script:
-    - apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+    - apt-get update && apt-get install -y --no-install-recommends git ca-certificates jq
   script:
     - uv sync --frozen
     - uv run pytest -m 'not live'
