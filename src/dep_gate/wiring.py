@@ -163,7 +163,8 @@ def _runs_on_tag(job: dict[str, str]) -> bool:
 
 
 def _stage(job: dict[str, str]) -> str:
-    return job.get("stage", "").strip().strip("\"'")
+    """The job's stage. A job with no ``stage`` runs in GitLab's default, ``test``."""
+    return job.get("stage", "").strip().strip("\"'") or "test"
 
 
 def find_unguarded_jobs(merged: str) -> list[str]:
@@ -177,7 +178,8 @@ def find_unguarded_jobs(merged: str) -> list[str]:
     jobs = _split_jobs(merged)
     if not any(jobs.values()):
         raise ConfigError("cannot parse merged YAML: no job properties found")
-    gate_stage = _stage(jobs.get("dependency-gate", {})) or ".pre"
+    gate = jobs.get("dependency-gate")
+    gate_stage = _stage(gate) if gate is not None else ".pre"
     unguarded = []
     for name, job in jobs.items():
         if name.startswith(".") or name in GATE_JOBS or name in _RESERVED:

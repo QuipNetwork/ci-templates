@@ -245,6 +245,16 @@ def test_git_dep_unreachable_is_unverifiable() -> None:
     assert problems[0].detail == f"cannot list tags of {URL}"
 
 
+def test_git_branch_and_head_are_prereleases_even_when_named_like_a_tag() -> None:
+    branch = dep("git", URL, "branch:v1.2.3", "foundry.toml")
+    head = dep("git", URL, "HEAD", "foundry.toml")
+    problems = run([branch, head], FakeRegistry({branch: OLD, head: OLD}))
+    assert kinds(problems) == ["prerelease", "prerelease"]
+    details = {p.dep.version: p.detail for p in problems}
+    assert details["branch:v1.2.3"] == "branch v1.2.3 is not a stable release tag"
+    assert details["HEAD"] == "tag HEAD is not a stable release tag"
+
+
 def test_url_dep_is_unverifiable_without_registry_lookup() -> None:
     address = "https://example.com/pkg-1.0.0.tgz"
     d = dep("url", "pkg", address, "package-lock.json")

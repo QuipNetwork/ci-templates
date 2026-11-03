@@ -263,7 +263,7 @@ def test_default_gate_stage_is_pre() -> None:
 
 def test_same_stage_job_that_needs_the_gate_is_ok() -> None:
     merged = (
-        "dependency-gate:\n  script:\n  - gate\n"
+        "dependency-gate:\n  stage: .pre\n  script:\n  - gate\n"
         f"early:\n  stage: .pre\n{TAG_RULES}  needs:\n  - dependency-gate\n"
     )
     assert find_unguarded_jobs(merged) == []
@@ -272,3 +272,21 @@ def test_same_stage_job_that_needs_the_gate_is_ok() -> None:
 def test_same_stage_branch_only_job_is_ignored() -> None:
     merged = 'early:\n  stage: .pre\n  rules:\n  - if: "$CI_COMMIT_BRANCH"\n'
     assert find_unguarded_jobs(merged) == []
+
+
+def test_job_without_stage_is_in_test_stage() -> None:
+    merged = (
+        "dependency-gate:\n  stage: test\n  script:\n  - gate\n"
+        f"publish:\n{TAG_RULES}  script:\n  - echo\n"
+    )
+    assert find_unguarded_jobs(merged) == ["publish"]
+
+
+def test_gate_without_stage_is_in_test_stage() -> None:
+    merged = (
+        "dependency-gate:\n  script:\n  - gate\n"
+        f"publish:\n  stage: test\n{TAG_RULES}  script:\n  - echo\n"
+        f"unstaged:\n{TAG_RULES}  script:\n  - echo\n"
+        f"later:\n  stage: deploy\n{TAG_RULES}  script:\n  - echo\n"
+    )
+    assert find_unguarded_jobs(merged) == ["publish", "unstaged"]

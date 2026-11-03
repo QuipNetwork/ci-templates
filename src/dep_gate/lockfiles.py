@@ -7,6 +7,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from dep_gate.models import ConfigError, Dep
 from dep_gate.versions import is_prerelease, normalize_git_url, normalize_pypi
@@ -127,12 +128,16 @@ def _parse_package_lock(text: str, manifest: str) -> list[Dep]:
             f"unsupported package-lock.json lockfileVersion 1: {manifest}; "
             "regenerate it with npm 7 or newer"
         )
+    # A workspace member is the target of a link entry and has no resolved of its own.
+    link_targets = {e["resolved"] for e in packages.values() if e.get("link") and "resolved" in e}
     deps: list[Dep] = []
     for key, entry in packages.items():
-        _, marker, name = key.rpartition("node_modules/")
-        resolved = entry.get("resolved")
-        if not marker or entry.get("link"):
+        if key == "" or entry.get("link") or key in link_targets:
             continue
+        resolved = entry.get("resolved")
+        name = (
+            key.rpartition("node_modules/")[2] if "node_modules/" in key else key.rsplit("/", 1)[-1]
+        )
         if resolved is None:
             if entry.get("inBundle") or _has_shrinkwrap_ancestor(key, packages):
                 continue
@@ -221,7 +226,7 @@ def _parse_uv_lock(text: str, manifest: str) -> list[Dep]:
     deps: list[Dep] = []
     for package in tomllib.loads(text).get("package", []):
         source = package.get("source")
-        if source is None or source.keys() & _UV_LOCAL_SOURCES:
+        if source is None:
             continue
         name = normalize_pypi(package["name"])
         if "registry" in source:
@@ -230,7 +235,7 @@ def _parse_uv_lock(text: str, manifest: str) -> list[Dep]:
             deps.append(_git_source(source["git"], manifest))
         elif "url" in source:
             deps.append(Dep("url", name, source["url"], manifest))
-        else:
+        elif not source or not source.keys() <= _UV_LOCAL_SOURCES:
             raise ConfigError(f"{manifest}: unrecognized source for {package['name']}")
     return deps
 
@@ -282,7 +287,7 @@ def _parse_go_mod(text: str, manifest: str) -> list[Dep]:
         target = replacements.get((module, version)) or replacements.get((module, None))
         if target is None:
             deps.append(Dep("go", module, version, manifest))
-        elif not target[0].startswith(("./", "../", "/")):
+        elif target[0] not in (".", "..") and not target[0].startswith(("./", "../", "/")):
             if len(target) < 2:
                 raise ConfigError(f"{manifest}: replace without a target version: {module}")
             deps.append(Dep("go", target[0], target[1], manifest))
@@ -310,6 +315,12 @@ def _parse_requirements(text: str, manifest: str) -> list[Dep]:
                 deps.append(_requirement_git_dep(address, manifest))
             elif address.startswith(("http://", "https://")):
                 deps.append(Dep("url", name, address, manifest))
+            elif not address.startswith(("file:", ".", "/")):
+                raise ConfigError(f"{manifest}: unrecognized direct address: {line}")
+            continue
+        if line.startswith(("http://", "https://")):
+            address = line.split()[0]
+            deps.append(Dep("url", urlsplit(address).path.rsplit("/", 1)[-1], address, manifest))
             continue
         if line.startswith("git+"):
             deps.append(_requirement_git_dep(line.split()[0], manifest))
@@ -372,7 +383,9 @@ def _parse_foundry(path: Path, text: str, manifest: str) -> list[Dep]:
         if isinstance(spec, str):
             deps.append(Dep("soldeer", name, spec, manifest))
         elif isinstance(spec, dict) and "git" in spec:
-            ref = spec.get("rev") or spec.get("tag") or spec.get("branch") or "HEAD"
+            ref = spec.get("rev") or spec.get("tag")
+            if ref is None:
+                ref = f"branch:{spec['branch']}" if "branch" in spec else "HEAD"
             deps.append(Dep("git", normalize_git_url(spec["git"]), ref, manifest))
         elif isinstance(spec, dict) and "version" in spec:
             deps.append(Dep("soldeer", name, spec["version"], manifest))

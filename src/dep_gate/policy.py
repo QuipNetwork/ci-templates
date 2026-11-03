@@ -133,6 +133,11 @@ def load_first_party(path: Path | None = None) -> FirstParty:
 
 def _git_problem(dep: Dep, git: GitRemote) -> tuple[ProblemKind, str] | None:
     """Reachability and prerelease rules for a git dependency."""
+    if dep.version.startswith("branch:"):
+        return (
+            "prerelease",
+            f"branch {dep.version.removeprefix('branch:')} is not a stable release tag",
+        )
     if not git.reachable(dep.name):
         return "unverifiable", f"cannot list tags of {dep.name}"
     if _COMMIT.match(dep.version):

@@ -565,7 +565,7 @@ def test_foundry_soldeer_and_git_ref_fallbacks(tmp_path: Path) -> None:
     assert parse(tmp_path, foundry) == [
         Dep("soldeer", "a", "1.0.0", "foundry.toml"),
         Dep("soldeer", "b", "2.0.0", "foundry.toml"),
-        Dep("git", "https://github.com/o/c", "main", "foundry.toml"),
+        Dep("git", "https://github.com/o/c", "branch:main", "foundry.toml"),
         Dep("git", "https://github.com/o/d", "HEAD", "foundry.toml"),
         Dep("git", "https://github.com/o/e", "abc", "foundry.toml"),
     ]
@@ -576,3 +576,105 @@ def test_foundry_unrecognized_entry_raises(tmp_path: Path) -> None:
     foundry.write_text('[dependencies]\nodd = { path = "../odd" }\n')
     with pytest.raises(ConfigError, match=r"foundry\.toml.*odd"):
         parse(tmp_path, foundry)
+
+
+def test_package_lock_remote_pin_outside_node_modules(tmp_path: Path) -> None:
+    deps = write_package_lock(
+        tmp_path,
+        {
+            "vendor/left-pad": {
+                "version": "1.3.0",
+                "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
+            },
+            "vendor/named": {
+                "name": "real-name",
+                "version": "1.0.0",
+                "resolved": "https://example.com/named.tgz",
+            },
+        },
+    )
+    assert deps == [
+        Dep("npm", "left-pad", "1.3.0", "package-lock.json"),
+        Dep("url", "real-name", "https://example.com/named.tgz", "package-lock.json"),
+    ]
+
+
+def test_package_lock_key_outside_node_modules_without_resolved_raises(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"package-lock\.json.*vendor/x"):
+        write_package_lock(tmp_path, {"vendor/x": {"version": "1.0.0"}})
+
+
+def test_package_lock_workspace_member_behind_link_is_skipped(tmp_path: Path) -> None:
+    assert (
+        write_package_lock(
+            tmp_path,
+            {
+                "node_modules/app": {"resolved": "packages/app", "link": True},
+                "packages/app": {"name": "app", "version": "1.0.0"},
+            },
+        )
+        == []
+    )
+
+
+def test_requirements_named_direct_addresses(tmp_path: Path) -> None:
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "a @ file:///opt/a\n"
+        "b @ ./b\n"
+        "c @ /opt/c\n"
+        "d @ ../d\n"
+        "https://example.com/pkgs/e-1.0.0.tar.gz\n"
+        "http://example.com/f-2.0.0.zip#sha256=abc\n"
+    )
+    assert parse(tmp_path, requirements) == [
+        Dep("url", "e-1.0.0.tar.gz", "https://example.com/pkgs/e-1.0.0.tar.gz", "requirements.txt"),
+        Dep("url", "f-2.0.0.zip", "http://example.com/f-2.0.0.zip#sha256=abc", "requirements.txt"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["requests @ git://github.com/psf/requests.git@main", "x @ svn+https://example.com/x"],
+)
+def test_requirements_named_unknown_scheme_raises(tmp_path: Path, line: str) -> None:
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(line + "\n")
+    with pytest.raises(ConfigError, match=r"requirements\.txt.*@"):
+        parse(tmp_path, requirements)
+
+
+def test_uv_lock_remote_source_wins_over_local_keys(tmp_path: Path) -> None:
+    lock = tmp_path / "uv.lock"
+    lock.write_text(
+        '[[package]]\nname = "hidden"\nversion = "1.0.0"\n'
+        'source = { url = "https://example.com/hidden-1.0.0.whl", path = "x" }\n'
+        '[[package]]\nname = "reg"\nversion = "1.0.0"\n'
+        'source = { registry = "https://pypi.org/simple", editable = "." }\n'
+        '[[package]]\nname = "odd"\nversion = "1.0.0"\nsource = { path = "x", mirror = "y" }\n'
+    )
+    with pytest.raises(ConfigError, match=r"uv\.lock.*odd"):
+        parse(tmp_path, lock)
+    lock.write_text(lock.read_text().split('[[package]]\nname = "odd"')[0])
+    assert parse(tmp_path, lock) == [
+        Dep("url", "hidden", "https://example.com/hidden-1.0.0.whl", "uv.lock"),
+        Dep("pypi", "reg", "1.0.0", "uv.lock"),
+    ]
+
+
+@pytest.mark.parametrize("target", [".", ".."])
+def test_go_mod_dot_replace_is_local(tmp_path: Path, target: str) -> None:
+    assert (
+        parse_go(tmp_path, f"require example.com/a v1.2.3\nreplace example.com/a => {target}\n")
+        == []
+    )
+
+
+def test_foundry_branch_ref_is_marked(tmp_path: Path) -> None:
+    foundry = tmp_path / "foundry.toml"
+    foundry.write_text(
+        '[dependencies]\nfoo = { git = "https://github.com/o/foo", branch = "v1.2.3" }\n'
+    )
+    assert parse(tmp_path, foundry) == [
+        Dep("git", "https://github.com/o/foo", "branch:v1.2.3", "foundry.toml")
+    ]
