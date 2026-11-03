@@ -578,6 +578,19 @@ def test_foundry_unrecognized_entry_raises(tmp_path: Path) -> None:
         parse(tmp_path, foundry)
 
 
+def test_package_lock_scoped_pin_outside_node_modules(tmp_path: Path) -> None:
+    deps = write_package_lock(
+        tmp_path,
+        {
+            "vendor/@scope/left-pad": {
+                "version": "1.3.0",
+                "resolved": "https://registry.npmjs.org/@scope/left-pad/-/left-pad-1.3.0.tgz",
+            },
+        },
+    )
+    assert deps == [Dep("npm", "@scope/left-pad", "1.3.0", "package-lock.json")]
+
+
 def test_package_lock_remote_pin_outside_node_modules(tmp_path: Path) -> None:
     deps = write_package_lock(
         tmp_path,

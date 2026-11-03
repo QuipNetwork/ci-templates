@@ -121,6 +121,16 @@ def _has_shrinkwrap_ancestor(key: str, packages: dict[str, Any]) -> bool:
     return False
 
 
+def _package_lock_name(key: str) -> str:
+    """The package name in a package-lock key, keeping an ``@scope/`` prefix."""
+    if "node_modules/" in key:
+        return key.rpartition("node_modules/")[2]
+    parts = key.split("/")
+    if len(parts) >= 2 and parts[-2].startswith("@"):
+        return "/".join(parts[-2:])
+    return parts[-1]
+
+
 def _parse_package_lock(text: str, manifest: str) -> list[Dep]:
     packages = json.loads(text).get("packages")
     if packages is None:
@@ -135,9 +145,7 @@ def _parse_package_lock(text: str, manifest: str) -> list[Dep]:
         if key == "" or entry.get("link") or key in link_targets:
             continue
         resolved = entry.get("resolved")
-        name = (
-            key.rpartition("node_modules/")[2] if "node_modules/" in key else key.rsplit("/", 1)[-1]
-        )
+        name = _package_lock_name(key)
         if resolved is None:
             if entry.get("inBundle") or _has_shrinkwrap_ancestor(key, packages):
                 continue
