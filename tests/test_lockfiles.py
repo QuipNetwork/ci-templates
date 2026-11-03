@@ -510,3 +510,28 @@ def test_uv_lock_unknown_source_raises(tmp_path: Path) -> None:
     lock.write_text('[[package]]\nname = "odd"\nversion = "1.0.0"\nsource = { mirror = "x" }\n')
     with pytest.raises(ConfigError, match=r"uv\.lock.*odd"):
         parse(tmp_path, lock)
+
+
+def test_requirements_git_and_url_lines(tmp_path: Path) -> None:
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "git+https://github.com/o/a.git@v1.0.0#egg=a\n"
+        "-e git+ssh://git@github.com/o/b.git@abcdef0123#egg=b\n"
+        "git+https://github.com/o/c.git#egg=c\n"
+        "-e git+https://github.com/o/d\n"
+        "e @ git+https://github.com/o/e.git@main\n"
+        "F_g[extra] @ https://example.com/f-1.0.0.tar.gz ; python_version > '3.8'\n"
+        "-e .\n"
+        "--index-url https://example.com/simple\n"
+        "\n"
+        "# git+https://github.com/o/commented.git@v1\n"
+        "loose>=1.0\n"
+    )
+    assert parse(tmp_path, requirements) == [
+        Dep("git", "https://github.com/o/a", "v1.0.0", "requirements.txt"),
+        Dep("git", "https://github.com/o/b", "abcdef0123", "requirements.txt"),
+        Dep("git", "https://github.com/o/c", "HEAD", "requirements.txt"),
+        Dep("git", "https://github.com/o/d", "HEAD", "requirements.txt"),
+        Dep("git", "https://github.com/o/e", "main", "requirements.txt"),
+        Dep("url", "f-g", "https://example.com/f-1.0.0.tar.gz", "requirements.txt"),
+    ]

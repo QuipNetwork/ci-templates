@@ -30,6 +30,7 @@ _SUPPORTED_NAMES = frozenset(
 _REQUIREMENT = re.compile(
     r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9.!+_-]*)(?:[\s;\\].*)?$"
 )
+_DIRECT_REQUIREMENT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*@\s*(\S+)")
 _SPECIFIER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*)$")
 _CLAUSE = re.compile(r"^(===|==|~=|>=|>)\s*([A-Za-z0-9][A-Za-z0-9.!+_*-]*)$")
 _UV_LOCAL_SOURCES = frozenset({"path", "directory", "editable", "virtual"})
@@ -288,10 +289,31 @@ def _parse_go_mod(text: str, manifest: str) -> list[Dep]:
     return deps
 
 
+def _requirement_git_dep(address: str, manifest: str) -> Dep:
+    """Build a git Dep from git+<scheme>://<host>/<path>[@<ref>][#fragment]."""
+    scheme, _, rest = address.removeprefix("git+").partition("://")
+    host, _, path = rest.split("#", 1)[0].partition("/")
+    path, marker, ref = path.rpartition("@") if "@" in path else (path, "", "")
+    return Dep(
+        "git", normalize_git_url(f"{scheme}://{host}/{path}"), ref if marker else "HEAD", manifest
+    )
+
+
 def _parse_requirements(text: str, manifest: str) -> list[Dep]:
     deps: list[Dep] = []
     for raw in text.splitlines():
-        line = raw.split(" #", 1)[0].strip()
+        line = raw.split(" #", 1)[0].strip().removeprefix("-e ").strip()
+        direct = _DIRECT_REQUIREMENT.match(line)
+        if direct:
+            name, address = normalize_pypi(direct.group(1)), direct.group(2)
+            if address.startswith("git+"):
+                deps.append(_requirement_git_dep(address, manifest))
+            elif address.startswith(("http://", "https://")):
+                deps.append(Dep("url", name, address, manifest))
+            continue
+        if line.startswith("git+"):
+            deps.append(_requirement_git_dep(line.split()[0], manifest))
+            continue
         match = _REQUIREMENT.match(line)
         if match:
             deps.append(Dep("pypi", normalize_pypi(match.group(1)), match.group(2), manifest))
