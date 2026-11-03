@@ -351,3 +351,11 @@ def test_nested_rule_list_is_read_in_full() -> None:
         '    - if: $CI_PIPELINE_SOURCE == "schedule"\n'
     )
     assert find_unguarded_jobs(merged) == ["publish"]
+
+
+def test_when_never_under_another_key_does_not_hide_a_rule() -> None:
+    merged = (
+        "publish:\n  needs:\n  - build\n  rules:\n"
+        '  - if: "$CI_COMMIT_TAG"\n    variables:\n      when: never\n    when: on_success\n'
+    )
+    assert find_unguarded_jobs(merged) == ["publish"]

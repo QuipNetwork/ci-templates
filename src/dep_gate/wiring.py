@@ -59,7 +59,7 @@ def _split_jobs(merged: str) -> dict[str, dict[str, str]]:
 
 _RULE_START = re.compile(r"^(\s*)-(?:\s|$)")
 _NESTED_RULE_START = re.compile(r"^\s*-\s+-(?:\s|$)")
-_WHEN_NEVER = re.compile(r"""(?m)^[\s-]*when:\s*["']?never["']?\s*$""")
+_WHEN_NEVER = re.compile(r"""when:\s*["']?never["']?\s*""")
 _NON_TAG_VARIABLE = re.compile(r"\$(CI_COMMIT_BRANCH|CI_MERGE_REQUEST_\w+)")
 _NON_TAG_SOURCE = re.compile(r"""["'](merge_request_event|schedule)["']""")
 _SOURCE_VARIABLE = "$CI_PIPELINE_SOURCE"
@@ -103,6 +103,20 @@ def _split_rules(text: str) -> list[str]:
         else:
             rules.append("\n".join(item))
     return rules
+
+
+def _is_when_never(rule: str) -> bool:
+    """True when the rule's own ``when`` key, not a key nested under it, is ``never``."""
+    first, *rest = rule.splitlines()
+    marker = re.match(r"^(\s*-\s+)(.*)$", first)
+    if marker is None:
+        return False
+    column = len(marker.group(1))
+    lines = [
+        marker.group(2),
+        *(line[column:] for line in rest if len(line) - len(line.lstrip()) == column),
+    ]
+    return any(_WHEN_NEVER.fullmatch(line) for line in lines)
 
 
 def _unquote(expression: str) -> str:
@@ -167,7 +181,7 @@ def _runs_on_tag(job: dict[str, str]) -> bool:
         rules = _split_rules(job["rules"])
         # A ``when: never`` rule stops the job, so it cannot start one on a tag.
         return not rules or any(
-            _rule_can_run_on_tag(rule) for rule in rules if not _WHEN_NEVER.search(rule)
+            _rule_can_run_on_tag(rule) for rule in rules if not _is_when_never(rule)
         )
     if "only" in job:
         return _only_can_run_on_tag(job["only"])
