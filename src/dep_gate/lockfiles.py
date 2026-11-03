@@ -367,11 +367,17 @@ def _parse_foundry(path: Path, text: str, manifest: str) -> list[Dep]:
         }
     deps: list[Dep] = []
     for name, spec in tomllib.loads(text).get("dependencies", {}).items():
-        if name in locked or not isinstance(spec, dict) or "git" not in spec:
+        if name in locked:
             continue
-        ref = spec.get("rev") or spec.get("tag")
-        if ref:
+        if isinstance(spec, str):
+            deps.append(Dep("soldeer", name, spec, manifest))
+        elif isinstance(spec, dict) and "git" in spec:
+            ref = spec.get("rev") or spec.get("tag") or spec.get("branch") or "HEAD"
             deps.append(Dep("git", normalize_git_url(spec["git"]), ref, manifest))
+        elif isinstance(spec, dict) and "version" in spec:
+            deps.append(Dep("soldeer", name, spec["version"], manifest))
+        else:
+            raise ConfigError(f"{manifest}: unrecognized dependency: {name}")
     return deps
 
 

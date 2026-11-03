@@ -198,6 +198,7 @@ def test_foundry_git_rev() -> None:
 def test_foundry_git_tag_kept_as_tag() -> None:
     deps = parse_fixture("foundry", "foundry.toml")
     assert deps == [
+        Dep("soldeer", "forge-std", "1.14.0", "foundry.toml"),
         Dep("git", "https://github.com/pcaversaccio/createx", "v1.0.0", "foundry.toml"),
         Dep(
             "git",
@@ -549,3 +550,29 @@ def test_pyproject_exact_stable_pin_is_resolved(tmp_path: Path) -> None:
         Dep("pypi", "c", "2.0", "pyproject.toml"),
         Dep("pypi", "g", "1.0rc1", "pyproject.toml", resolved=False),
     ]
+
+
+def test_foundry_soldeer_and_git_ref_fallbacks(tmp_path: Path) -> None:
+    foundry = tmp_path / "foundry.toml"
+    foundry.write_text(
+        "[dependencies]\n"
+        'a = "1.0.0"\n'
+        'b = { version = "2.0.0" }\n'
+        'c = { git = "https://github.com/o/c", branch = "main" }\n'
+        'd = { git = "https://github.com/o/d" }\n'
+        'e = { version = "3.0.0", git = "https://github.com/o/e", rev = "abc", branch = "x" }\n'
+    )
+    assert parse(tmp_path, foundry) == [
+        Dep("soldeer", "a", "1.0.0", "foundry.toml"),
+        Dep("soldeer", "b", "2.0.0", "foundry.toml"),
+        Dep("git", "https://github.com/o/c", "main", "foundry.toml"),
+        Dep("git", "https://github.com/o/d", "HEAD", "foundry.toml"),
+        Dep("git", "https://github.com/o/e", "abc", "foundry.toml"),
+    ]
+
+
+def test_foundry_unrecognized_entry_raises(tmp_path: Path) -> None:
+    foundry = tmp_path / "foundry.toml"
+    foundry.write_text('[dependencies]\nodd = { path = "../odd" }\n')
+    with pytest.raises(ConfigError, match=r"foundry\.toml.*odd"):
+        parse(tmp_path, foundry)
