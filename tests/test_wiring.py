@@ -322,3 +322,32 @@ def test_job_in_undeclared_stage_is_unguarded() -> None:
         f"odd:\n  stage: nowhere\n{TAG_RULES}  script:\n  - echo\n"
     )
     assert find_unguarded_jobs(merged) == ["odd"]
+
+
+def test_when_never_rules_cannot_start_a_job() -> None:
+    merged = (
+        "guard:\n  stage: test\n  needs: []\n  rules:\n"
+        '  - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"\n    when: always\n'
+        "  - when: never\n"
+        "skip:\n  needs:\n  - build\n  rules:\n"
+        '  - if: "$TOKEN == null"\n    when: never\n'
+        '  - if: "$CI_COMMIT_BRANCH"\n'
+    )
+    assert find_unguarded_jobs(merged) == []
+
+
+def test_job_with_only_when_never_rules_never_runs() -> None:
+    merged = "odd:\n  needs:\n  - build\n  rules:\n  - when: never\n"
+    assert find_unguarded_jobs(merged) == []
+
+
+def test_nested_rule_list_is_read_in_full() -> None:
+    merged = (
+        "publish:\n  needs:\n  - build\n  rules:\n"
+        '  - - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"\n'
+        '    - if: "$CI_COMMIT_TAG"\n'
+        "branchy:\n  needs:\n  - build\n  rules:\n"
+        '  - - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"\n'
+        '    - if: $CI_PIPELINE_SOURCE == "schedule"\n'
+    )
+    assert find_unguarded_jobs(merged) == ["publish"]

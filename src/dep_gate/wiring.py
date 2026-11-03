@@ -58,6 +58,8 @@ def _split_jobs(merged: str) -> dict[str, dict[str, str]]:
 
 
 _RULE_START = re.compile(r"^(\s*)-(?:\s|$)")
+_NESTED_RULE_START = re.compile(r"^\s*-\s+-(?:\s|$)")
+_WHEN_NEVER = re.compile(r"""(?m)^[\s-]*when:\s*["']?never["']?\s*$""")
 _NON_TAG_VARIABLE = re.compile(r"\$(CI_COMMIT_BRANCH|CI_MERGE_REQUEST_\w+)")
 _NON_TAG_SOURCE = re.compile(r"""["'](merge_request_event|schedule)["']""")
 _SOURCE_VARIABLE = "$CI_PIPELINE_SOURCE"
@@ -93,7 +95,14 @@ def _split_rules(text: str) -> list[str]:
             items.append([line])
         elif items:
             items[-1].append(line)
-    return ["\n".join(item) for item in items]
+    rules = []
+    for item in items:
+        # A nested list (from ``!reference``) starts with ``- -``; split it into its own rules.
+        if _NESTED_RULE_START.match(item[0]):
+            rules.extend(_split_rules("\n".join([item[0].replace("-", " ", 1), *item[1:]])))
+        else:
+            rules.append("\n".join(item))
+    return rules
 
 
 def _unquote(expression: str) -> str:
@@ -156,7 +165,10 @@ def _runs_on_tag(job: dict[str, str]) -> bool:
     """True unless the job's ``rules`` or ``only`` limit it to branches or merge requests."""
     if "rules" in job:
         rules = _split_rules(job["rules"])
-        return not rules or any(_rule_can_run_on_tag(rule) for rule in rules)
+        # A ``when: never`` rule stops the job, so it cannot start one on a tag.
+        return not rules or any(
+            _rule_can_run_on_tag(rule) for rule in rules if not _WHEN_NEVER.search(rule)
+        )
     if "only" in job:
         return _only_can_run_on_tag(job["only"])
     return True
