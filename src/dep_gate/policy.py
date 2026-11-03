@@ -16,6 +16,8 @@ from dep_gate.versions import is_prerelease, is_stable_tag, normalize_git_url, n
 
 _ECOSYSTEMS: tuple[str, ...] = get_args(Ecosystem)
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
+# SonarSource publishes every npm release as X.Y.Z-<build number>, with no gitHead.
+_SONAR_BUILD = re.compile(r"^\d+\.\d+\.\d+-\d+$")
 _ALLOW_FIELDS = ("ecosystem", "name", "version", "commit", "reason")
 _SHORT = 12
 
@@ -144,9 +146,17 @@ def _git_problem(dep: Dep, git: GitRemote) -> tuple[ProblemKind, str] | None:
 def _early_problem(dep: Dep, git: GitRemote) -> tuple[ProblemKind, str] | None:
     if dep.ecosystem == "git":
         return _git_problem(dep, git)
-    if is_prerelease(dep.ecosystem, dep.version):
+    if is_prerelease(dep.ecosystem, dep.version) and not _is_sonar_build(dep):
         return "prerelease", f"{dep.version} is a prerelease"
     return None
+
+
+def _is_sonar_build(dep: Dep) -> bool:
+    return (
+        dep.ecosystem == "npm"
+        and dep.name.startswith("@sonarsource/")
+        and _SONAR_BUILD.match(dep.version) is not None
+    )
 
 
 def _age_problem(

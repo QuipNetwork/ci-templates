@@ -105,6 +105,25 @@ def test_prerelease_flagged() -> None:
     assert problems[0].detail == "1.0.0-rc1 is a prerelease"
 
 
+def test_sonarsource_build_number_is_stable() -> None:
+    d = dep("npm", "@sonarsource/analyzer-commons-configurations", "2.31.0-5284", "bun.lock")
+    assert run([d], FakeRegistry({d: OLD})) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "version"),
+    [
+        ("@sonarsource/analyzer-commons-configurations", "2.31.0-rc1"),
+        ("@sonarsource/analyzer-commons-configurations", "2.31.0-5284.1"),
+        ("@other/pkg", "2.31.0-5284"),
+        ("sonarsource-lookalike", "2.31.0-5284"),
+    ],
+)
+def test_sonarsource_rule_is_narrow(name: str, version: str) -> None:
+    d = dep("npm", name, version, "bun.lock")
+    assert kinds(run([d], FakeRegistry({d: OLD}))) == ["prerelease"]
+
+
 def test_allowlisted_prerelease_passes() -> None:
     d = dep("npm", "gensync", "1.0.0-beta.2", "package-lock.json")
     registry = FakeRegistry({d: OLD}, {d: SHA_A})
