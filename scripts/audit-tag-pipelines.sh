@@ -19,11 +19,19 @@ projects=$(glab api --paginate "groups/${group//\//%2F}/projects?include_subgrou
 
 while IFS=$'\t' read -r id project branch; do
   merged=$(glab api "projects/$id/ci/lint?content_ref=$branch" </dev/null 2>/dev/null |
-    jq -r '.merged_yaml // empty') || continue
+    jq -r '.merged_yaml // empty') || {
+    printf 'ERROR  %s: CI lint request failed\n' "$project"
+    status=1
+    continue
+  }
   grep -q 'dep-gate check' <<<"$merged" || continue
 
-  tag=$(glab api "projects/$id/repository/tags?per_page=100" </dev/null |
-    jq -r --arg re "$stable" '[.[] | select(.name | test($re))][0].name // empty')
+  tag=$(glab api --paginate "projects/$id/repository/tags?per_page=100" </dev/null |
+    jq -rs --arg re "$stable" '[.[][] | select(.name | test($re))][0].name // empty') || {
+    printf 'ERROR  %s: tag list request failed\n' "$project"
+    status=1
+    continue
+  }
   if [ -z "$tag" ]; then
     printf 'SKIP   %s: no stable tag to simulate\n' "$project"
     continue
