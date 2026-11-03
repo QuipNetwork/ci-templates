@@ -2,8 +2,9 @@
 
 A job with a ``needs:`` list starts as soon as its listed jobs finish, so stage
 order no longer holds it behind the ``.pre`` stage. Such a job must also need
-``dependency-gate``. The input is the merged YAML from the GitLab CI lint API,
-which is block style, so a line scanner is enough.
+``dependency-gate``. A job in the gate's stage or an earlier one runs before the
+gate finishes, so it must need the gate too. The input is the merged YAML from
+the GitLab CI lint API, which is block style, so a line scanner is enough.
 """
 
 import re
@@ -57,10 +58,12 @@ def _split_jobs(merged: str) -> dict[str, dict[str, str]]:
 
 
 _RULE_START = re.compile(r"^(\s*)-(?:\s|$)")
-_BRANCH_OR_MR = re.compile(
-    r"CI_COMMIT_BRANCH|CI_MERGE_REQUEST_|CI_PIPELINE_SOURCE\s*==\s*[\"']merge_request_event[\"']"
-)
-_SCHEDULE = re.compile(r"CI_PIPELINE_SOURCE\s*==\s*[\"']schedule[\"']")
+_NESTED_RULE_START = re.compile(r"^\s*-\s+-(?:\s|$)")
+_WHEN_NEVER = re.compile(r"""when:\s*["']?never["']?\s*""")
+_NON_TAG_VARIABLE = re.compile(r"\$(CI_COMMIT_BRANCH|CI_MERGE_REQUEST_\w+)")
+_NON_TAG_SOURCE = re.compile(r"""["'](merge_request_event|schedule)["']""")
+_SOURCE_VARIABLE = "$CI_PIPELINE_SOURCE"
+_EMPTY = frozenset({"null", '""', "''"})
 _ONLY_NON_TAG = frozenset(
     {
         "branches",
@@ -92,21 +95,73 @@ def _split_rules(text: str) -> list[str]:
             items.append([line])
         elif items:
             items[-1].append(line)
-    return ["\n".join(item) for item in items]
+    rules = []
+    for item in items:
+        # A nested list (from ``!reference``) starts with ``- -``; split it into its own rules.
+        if _NESTED_RULE_START.match(item[0]):
+            rules.extend(_split_rules("\n".join([item[0].replace("-", " ", 1), *item[1:]])))
+        else:
+            rules.append("\n".join(item))
+    return rules
+
+
+def _is_when_never(rule: str) -> bool:
+    """True when the rule's own ``when`` key, not a key nested under it, is ``never``."""
+    first, *rest = rule.splitlines()
+    marker = re.match(r"^(\s*-\s+)(.*)$", first)
+    if marker is None:
+        return False
+    column = len(marker.group(1))
+    lines = [
+        marker.group(2),
+        *(line[column:] for line in rest if len(line) - len(line.lstrip()) == column),
+    ]
+    return any(_WHEN_NEVER.fullmatch(line) for line in lines)
+
+
+def _unquote(expression: str) -> str:
+    """Remove the quotes that wrap a whole YAML scalar, and the escapes inside it."""
+    quote = expression[:1]
+    if quote in ("'", '"') and expression.endswith(quote) and len(expression) > 1:
+        inner = expression[1:-1]
+        if not re.search(rf"(?<!\\){quote}", inner):
+            return inner.replace(f"\\{quote}", quote)
+    return expression
+
+
+def _is_non_tag_term(term: str) -> bool:
+    """True for a positive branch, merge request, or schedule test, which a tag never meets."""
+    term = term.strip()
+    if _NON_TAG_VARIABLE.fullmatch(term):
+        return True
+    match = re.fullmatch(r"(.+?)\s*(==|=~)\s*(.+)", term)
+    if match is None:
+        return False
+    left, operator, right = (group.strip() for group in match.groups())
+    # Only == is symmetric; the regex of =~ always sits on the right.
+    sides = [(left, right), (right, left)] if operator == "==" else [(left, right)]
+    for variable, other in sides:
+        if other in _EMPTY:
+            continue
+        if _NON_TAG_VARIABLE.fullmatch(variable):
+            return True
+        if variable == _SOURCE_VARIABLE and _NON_TAG_SOURCE.fullmatch(other):
+            return operator == "=="
+    return False
 
 
 def _rule_can_run_on_tag(rule: str) -> bool:
-    """A rule can match a tag unless its ``if:`` limits it to branches, MRs, or schedules."""
+    """A rule can match a tag unless every way its ``if:`` is true needs a non-tag pipeline."""
     match = re.search(r"(?m)(?:^|[\s-])if:\s*(.*)$", rule)
     if match is None:
         return True  # A rule without an ``if:`` matches every pipeline.
-    expression = match.group(1)
-    if "CI_COMMIT_TAG" in expression:
-        return True
-    # A schedule test limits the rule only when no ``||`` offers another way to match.
-    if _SCHEDULE.search(expression) and "||" not in expression:
-        return False
-    return not _BRANCH_OR_MR.search(expression)
+    expression = _unquote(match.group(1).strip())
+    if "CI_COMMIT_TAG" in expression or "(" in expression:
+        return True  # Parentheses are not parsed, so assume the worst.
+    return any(
+        not any(_is_non_tag_term(term) for term in alternative.split("&&"))
+        for alternative in expression.split("||")
+    )
 
 
 def _only_can_run_on_tag(text: str) -> bool:
@@ -124,25 +179,67 @@ def _runs_on_tag(job: dict[str, str]) -> bool:
     """True unless the job's ``rules`` or ``only`` limit it to branches or merge requests."""
     if "rules" in job:
         rules = _split_rules(job["rules"])
-        return not rules or any(_rule_can_run_on_tag(rule) for rule in rules)
+        # A ``when: never`` rule stops the job, so it cannot start one on a tag.
+        return not rules or any(
+            _rule_can_run_on_tag(rule) for rule in rules if not _is_when_never(rule)
+        )
     if "only" in job:
         return _only_can_run_on_tag(job["only"])
     return True
 
 
-def find_unguarded_jobs(merged: str) -> list[str]:
-    """Return names of tag jobs that use ``needs`` without naming ``dependency-gate``.
+def _stage(job: dict[str, str]) -> str:
+    """The job's stage. A job with no ``stage`` runs in GitLab's default, ``test``."""
+    return job.get("stage", "").strip().strip("\"'") or "test"
 
+
+_DEFAULT_STAGES = (".pre", "build", "test", "deploy", ".post")
+_STAGE_ITEM = re.compile(r"""^\s*-\s+["']?([^"'\s]+)["']?\s*$""")
+
+
+def _stage_order(merged: str) -> list[str]:
+    """The pipeline's stages in run order, from the top-level ``stages:`` list.
+
+    GitLab always runs ``.pre`` first and ``.post`` last, declared or not.
+    """
+    lines = merged.splitlines()
+    if "stages:" not in lines:
+        return list(_DEFAULT_STAGES)
+    declared = []
+    for line in lines[lines.index("stages:") + 1 :]:
+        match = _STAGE_ITEM.match(line)
+        if match is None:
+            break
+        declared.append(match.group(1))
+    middle = [stage for stage in declared if stage not in (".pre", ".post")]
+    return [".pre", *middle, ".post"]
+
+
+def find_unguarded_jobs(merged: str) -> list[str]:
+    """Return names of tag jobs that can start before ``dependency-gate`` passes.
+
+    A job with ``needs`` must name ``dependency-gate``. A job without ``needs`` is
+    unguarded when its stage runs before or with the gate's stage (default
+    ``.pre``), or when its stage is not in the pipeline's stage list.
     A job can run on a tag unless every rule limits it to branches or merge requests.
     Raises ConfigError when no job yields a property, so an unknown shape cannot pass.
     """
     jobs = _split_jobs(merged)
     if not any(jobs.values()):
         raise ConfigError("cannot parse merged YAML: no job properties found")
+    gate = jobs.get("dependency-gate")
+    order = _stage_order(merged)
+    gate_stage = _stage(gate) if gate is not None else ".pre"
+    # An unknown gate stage cannot be placed, so every stage counts as before it.
+    gate_index = order.index(gate_stage) if gate_stage in order else len(order)
     unguarded = []
     for name, job in jobs.items():
         if name.startswith(".") or name in GATE_JOBS or name in _RESERVED:
             continue
-        if "needs" in job and _runs_on_tag(job) and not _GATE_NAME.search(job["needs"]):
+        # A job with no ``needs`` waits for the gate only when its stage runs later.
+        stage = _stage(job)
+        if "needs" not in job and stage in order and order.index(stage) > gate_index:
+            continue
+        if _runs_on_tag(job) and not _GATE_NAME.search(job.get("needs", "")):
             unguarded.append(name)
     return unguarded

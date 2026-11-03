@@ -7,6 +7,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from dep_gate.models import ConfigError, Dep
 from dep_gate.versions import is_prerelease, normalize_git_url, normalize_pypi
@@ -30,8 +31,10 @@ _SUPPORTED_NAMES = frozenset(
 _REQUIREMENT = re.compile(
     r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9.!+_-]*)(?:[\s;\\].*)?$"
 )
+_DIRECT_REQUIREMENT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*@\s*(\S+)")
 _SPECIFIER = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*)$")
 _CLAUSE = re.compile(r"^(===|==|~=|>=|>)\s*([A-Za-z0-9][A-Za-z0-9.!+_*-]*)$")
+_UV_LOCAL_SOURCES = frozenset({"path", "directory", "editable", "virtual"})
 _GITLINK = re.compile(r"^160000 commit ([0-9a-f]{40})\t")
 
 
@@ -96,15 +99,72 @@ def _dispatch(repo: Path, path: Path, text: str, manifest: str) -> list[Dep]:
     raise ConfigError(f"not a recognized lockfile: {manifest}")
 
 
+_NPM_GIT_PREFIXES = ("git+", "git:", "git@", "github:")
+_NODE_MODULES = "/node_modules/"
+
+
+def _npm_git_dep(spec: str, manifest: str, entry: str) -> Dep:
+    """Build a git Dep from an npm git spec of the form <repo>#<commit>."""
+    repo, marker, ref = spec.partition("#")
+    if not marker or not ref:
+        raise ConfigError(f"{manifest}: git source without commit: {entry}")
+    if repo.startswith("github:"):
+        repo = f"https://github.com/{repo[len('github:') :]}"
+    return Dep("git", normalize_git_url(repo), ref, manifest)
+
+
+def _has_shrinkwrap_ancestor(key: str, packages: dict[str, Any]) -> bool:
+    """True when a package that ships its own npm-shrinkwrap.json contains this entry."""
+    for match in re.finditer(_NODE_MODULES, key):
+        if packages.get(key[: match.start()], {}).get("hasShrinkwrap"):
+            return True
+    return False
+
+
+def _package_lock_name(key: str) -> str:
+    """The package name in a package-lock key, keeping an ``@scope/`` prefix."""
+    if "node_modules/" in key:
+        return key.rpartition("node_modules/")[2]
+    parts = key.split("/")
+    if len(parts) >= 2 and parts[-2].startswith("@"):
+        return "/".join(parts[-2:])
+    return parts[-1]
+
+
 def _parse_package_lock(text: str, manifest: str) -> list[Dep]:
+    packages = json.loads(text).get("packages")
+    if packages is None:
+        raise ConfigError(
+            f"unsupported package-lock.json lockfileVersion 1: {manifest}; "
+            "regenerate it with npm 7 or newer"
+        )
+    # A workspace member is the target of a link entry and has no resolved of its own.
+    link_targets = {e["resolved"] for e in packages.values() if e.get("link") and "resolved" in e}
     deps: list[Dep] = []
-    for key, entry in json.loads(text).get("packages", {}).items():
-        _, marker, name = key.rpartition("node_modules/")
-        resolved = entry.get("resolved", "")
-        if not marker or entry.get("link") or not resolved.startswith("http"):
+    for key, entry in packages.items():
+        if key == "" or entry.get("link") or key in link_targets:
             continue
-        # An aliased install has a path name that differs from the real package name.
-        deps.append(Dep("npm", entry.get("name", name), entry["version"], manifest))
+        resolved = entry.get("resolved")
+        name = _package_lock_name(key)
+        if resolved is None:
+            # A key outside node_modules with no resolved is a local folder.
+            if "node_modules/" not in key:
+                continue
+            if entry.get("inBundle") or _has_shrinkwrap_ancestor(key, packages):
+                continue
+            raise ConfigError(f"{manifest}: entry without resolved: {key}")
+        if resolved.startswith("file:"):
+            continue
+        if resolved.startswith("http"):
+            if "/-/" in resolved:
+                # An aliased install has a path name that differs from the real package name.
+                deps.append(Dep("npm", entry.get("name", name), entry["version"], manifest))
+            else:
+                deps.append(Dep("url", entry.get("name", name), resolved, manifest))
+        elif resolved.startswith(_NPM_GIT_PREFIXES):
+            deps.append(_npm_git_dep(resolved, manifest, key))
+        else:
+            raise ConfigError(f"{manifest}: unrecognized resolved {resolved!r}: {key}")
     return deps
 
 
@@ -133,14 +193,22 @@ def _strip_trailing_commas(text: str) -> str:
 
 def _parse_bun_lock(text: str, manifest: str) -> list[Dep]:
     deps: list[Dep] = []
-    for entry in json.loads(_strip_trailing_commas(text)).get("packages", {}).values():
-        spec = entry[0]
-        registry = entry[1] if len(entry) > 1 else None
-        if registry != "" or "@workspace:" in spec:
+    for key, entry in json.loads(_strip_trailing_commas(text)).get("packages", {}).items():
+        # A git spec contains an "@" too, so split at the first "@" after the name.
+        separator = entry[0].find("@", 1)
+        if separator < 0:
+            raise ConfigError(f"{manifest}: unrecognized entry: {key}")
+        name, spec = entry[0][:separator], entry[0][separator + 1 :]
+        if spec.startswith(("workspace:", "file:", "link:")):
             continue
-        name, _, version = spec.rpartition("@")
-        if name:
-            deps.append(Dep("npm", name, version, manifest))
+        if len(entry) > 1 and entry[1] == "":
+            deps.append(Dep("npm", name, spec, manifest))
+        elif spec.startswith(("github:", "git+", "git:")):
+            deps.append(_npm_git_dep(spec, manifest, key))
+        elif spec.startswith(("http://", "https://")):
+            deps.append(Dep("url", name, spec, manifest))
+        else:
+            raise ConfigError(f"{manifest}: unrecognized source {spec!r}: {key}")
     return deps
 
 
@@ -168,12 +236,18 @@ def _parse_cargo_lock(text: str, manifest: str) -> list[Dep]:
 def _parse_uv_lock(text: str, manifest: str) -> list[Dep]:
     deps: list[Dep] = []
     for package in tomllib.loads(text).get("package", []):
-        source = package.get("source", {})
+        source = package.get("source")
+        if source is None:
+            continue
+        name = normalize_pypi(package["name"])
         if "registry" in source:
-            name = normalize_pypi(package["name"])
             deps.append(Dep("pypi", name, package["version"], manifest))
         elif "git" in source:
             deps.append(_git_source(source["git"], manifest))
+        elif "url" in source:
+            deps.append(Dep("url", name, source["url"], manifest))
+        elif not source or not source.keys() <= _UV_LOCAL_SOURCES:
+            raise ConfigError(f"{manifest}: unrecognized source for {package['name']}")
     return deps
 
 
@@ -197,25 +271,71 @@ def _go_directives(text: str) -> list[tuple[str, list[str]]]:
     return directives
 
 
+def _go_replacements(
+    directives: list[tuple[str, list[str]]], manifest: str
+) -> dict[tuple[str, str | None], list[str]]:
+    """Map (module, version or None) of each replace directive to its target words."""
+    replacements: dict[tuple[str, str | None], list[str]] = {}
+    for directive, words in directives:
+        if directive != "replace":
+            continue
+        if "=>" not in words or words.index("=>") not in (1, 2) or len(words) < 3:
+            raise ConfigError(f"{manifest}: cannot read replace directive: {' '.join(words)}")
+        arrow = words.index("=>")
+        version = words[1] if arrow == 2 else None
+        replacements[(words[0], version)] = words[arrow + 1 :]
+    return replacements
+
+
 def _parse_go_mod(text: str, manifest: str) -> list[Dep]:
     directives = _go_directives(text)
-    local = {
-        words[0]
-        for directive, words in directives
-        if directive == "replace" and "=>" in words
-        if words[words.index("=>") + 1].startswith(("./", "../", "/"))
-    }
-    return [
-        Dep("go", words[0], words[1], manifest)
-        for directive, words in directives
-        if directive == "require" and len(words) >= 2 and words[0] not in local
-    ]
+    replacements = _go_replacements(directives, manifest)
+    deps: list[Dep] = []
+    for directive, words in directives:
+        if directive != "require" or len(words) < 2:
+            continue
+        module, version = words[0], words[1]
+        target = replacements.get((module, version)) or replacements.get((module, None))
+        if target is None:
+            deps.append(Dep("go", module, version, manifest))
+        elif target[0] not in (".", "..") and not target[0].startswith(("./", "../", "/")):
+            if len(target) < 2:
+                raise ConfigError(f"{manifest}: replace without a target version: {module}")
+            deps.append(Dep("go", target[0], target[1], manifest))
+    return deps
+
+
+def _requirement_git_dep(address: str, manifest: str) -> Dep:
+    """Build a git Dep from git+<scheme>://<host>/<path>[@<ref>][#fragment]."""
+    scheme, _, rest = address.removeprefix("git+").partition("://")
+    host, _, path = rest.split("#", 1)[0].partition("/")
+    path, marker, ref = path.rpartition("@") if "@" in path else (path, "", "")
+    return Dep(
+        "git", normalize_git_url(f"{scheme}://{host}/{path}"), ref if marker else "HEAD", manifest
+    )
 
 
 def _parse_requirements(text: str, manifest: str) -> list[Dep]:
     deps: list[Dep] = []
     for raw in text.splitlines():
-        line = raw.split(" #", 1)[0].strip()
+        line = raw.split(" #", 1)[0].strip().removeprefix("-e ").strip()
+        direct = _DIRECT_REQUIREMENT.match(line)
+        if direct:
+            name, address = normalize_pypi(direct.group(1)), direct.group(2)
+            if address.startswith("git+"):
+                deps.append(_requirement_git_dep(address, manifest))
+            elif address.startswith(("http://", "https://")):
+                deps.append(Dep("url", name, address, manifest))
+            elif not address.startswith(("file:", ".", "/")):
+                raise ConfigError(f"{manifest}: unrecognized direct address: {line}")
+            continue
+        if line.startswith(("http://", "https://")):
+            address = line.split()[0]
+            deps.append(Dep("url", urlsplit(address).path.rsplit("/", 1)[-1], address, manifest))
+            continue
+        if line.startswith("git+"):
+            deps.append(_requirement_git_dep(line.split()[0], manifest))
+            continue
         match = _REQUIREMENT.match(line)
         if match:
             deps.append(Dep("pypi", normalize_pypi(match.group(1)), match.group(2), manifest))
@@ -237,12 +357,16 @@ def _parse_pyproject(path: Path, text: str, manifest: str) -> list[Dep]:
         match = _SPECIFIER.match(requirement.split(";", 1)[0].strip())
         if match is None:
             continue
-        for clause in match.group(2).split(","):
-            parsed = _CLAUSE.match(clause.strip())
+        name = normalize_pypi(match.group(1))
+        clauses = [_CLAUSE.match(clause.strip()) for clause in match.group(2).split(",")]
+        for parsed in clauses:
             if parsed and is_prerelease("pypi", parsed.group(2)):
-                name = normalize_pypi(match.group(1))
                 deps.append(Dep("pypi", name, parsed.group(2), manifest, resolved=False))
                 break
+        else:
+            only = clauses[0] if len(clauses) == 1 else None
+            if only and only.group(1) in ("==", "===") and "*" not in only.group(2):
+                deps.append(Dep("pypi", name, only.group(2), manifest))
     return deps
 
 
@@ -265,11 +389,19 @@ def _parse_foundry(path: Path, text: str, manifest: str) -> list[Dep]:
         }
     deps: list[Dep] = []
     for name, spec in tomllib.loads(text).get("dependencies", {}).items():
-        if name in locked or not isinstance(spec, dict) or "git" not in spec:
+        if name in locked:
             continue
-        ref = spec.get("rev") or spec.get("tag")
-        if ref:
+        if isinstance(spec, str):
+            deps.append(Dep("soldeer", name, spec, manifest))
+        elif isinstance(spec, dict) and "git" in spec:
+            ref = spec.get("rev") or spec.get("tag")
+            if ref is None:
+                ref = f"branch:{spec['branch']}" if "branch" in spec else "HEAD"
             deps.append(Dep("git", normalize_git_url(spec["git"]), ref, manifest))
+        elif isinstance(spec, dict) and "version" in spec:
+            deps.append(Dep("soldeer", name, spec["version"], manifest))
+        else:
+            raise ConfigError(f"{manifest}: unrecognized dependency: {name}")
     return deps
 
 

@@ -49,11 +49,21 @@ def test_sections_only_for_present_kinds() -> None:
     text = render_text([problem("prerelease"), problem("too-new", "x", "1.0.0")], "warn", None, 3)
     assert "Prerelease dependencies\n" in text
     assert "Dependencies published less than 3 days ago\n" in text
-    assert "could not be checked" not in text
+    assert "could not verify" not in text
     assert "Allowlist entries" not in text
     assert "  cargo hashsigs-rs 0.2.1-rc6  detail text  [Cargo.lock]\n" in text
     assert "Pin a stable release." in text
     assert "wait until the date shown" in text
+
+
+def test_unverifiable_title_and_cure() -> None:
+    text = render_text([problem("unverifiable")], "warn", None, 7)
+    assert "Dependencies the gate could not verify\n" in text
+    assert (
+        "Rerun the job. If the problem stays, pin a registry release or a commit that a "
+        "stable tag points to. For a registry release with no publish time, you can add "
+        "an allowlist entry."
+    ) in text
 
 
 def test_manifests_joined() -> None:

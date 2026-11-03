@@ -15,6 +15,8 @@ SonarSource publishes every npm release with a build number after the dash, such
 
 It reads these files: `Cargo.lock`, `package-lock.json`, `bun.lock`, `uv.lock`, `pyproject.toml`, `requirements*.txt`, `go.mod`, `soldeer.lock`, `foundry.toml`, and `.gitmodules`. A repository that holds `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`, or `poetry.lock` fails with exit code 2, because the tool cannot read those files.
 
+No registry gives a publish time for a direct download address, so the gate reports that dependency as unverifiable. A branch is not a stable tag, so a git pin to a branch, or to no ref, counts as a prerelease. The gate stops with exit code 2 on a lockfile entry that it cannot classify. A stable tag cannot pass because a parser skipped a pin.
+
 ## The two jobs
 
 The template `templates/dependency-gate.yml` defines two jobs.
@@ -35,7 +37,7 @@ Add the include to the `.gitlab-ci.yml` of the project:
 ```yaml
 include:
   - project: quip.network/ci-templates
-    ref: v1.1.4
+    ref: v1.2.0
     file: templates/dependency-gate.yml
 ```
 
@@ -82,7 +84,9 @@ glab api "projects/<group>%2F<project>/ci/lint?dry_run=true&include_jobs=true&re
 dep-gate wiring --merged-yaml merged.yml
 ```
 
-The command prints one job name per line, then a hint. It treats a job as a tag job when its `rules` mention `CI_COMMIT_TAG` or it uses `only: tags`. It does not treat a job as a tag job when every rule limits it to branches, merge requests, or schedules. It skips hidden jobs (names that start with a dot) and the two gate jobs.
+The command prints one job name per line, then a hint. It treats a job as a tag job unless every rule limits it to branches, merge requests, or schedules. It skips hidden jobs (names that start with a dot) and the two gate jobs.
+
+A tag job without `needs:` also starts before the gate passes when its stage is the gate's stage or an earlier one. The command reads the stage order from the merged YAML and reports such a job. It also reports a job whose stage is not in that order.
 
 ## The allowlist
 
@@ -119,7 +123,7 @@ With Docker, mount the repository and run the published image:
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src \
-  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.4 \
+  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.2.0 \
   dep-gate check --mode stable
 ```
 
