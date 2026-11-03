@@ -444,3 +444,45 @@ def test_bun_lock_non_registry_specs(tmp_path: Path) -> None:
 def test_bun_lock_unclassifiable_entry_raises(tmp_path: Path, entry: list[object]) -> None:
     with pytest.raises(ConfigError, match=r"bun\.lock.*a"):
         parse_bun(tmp_path, {"a": entry})
+
+
+def parse_go(tmp_path: Path, text: str) -> list[Dep]:
+    go_mod = tmp_path / "go.mod"
+    go_mod.write_text(text)
+    return parse(tmp_path, go_mod)
+
+
+def test_go_mod_replace_emits_the_replacement(tmp_path: Path) -> None:
+    assert parse_go(
+        tmp_path,
+        "module m\n"
+        "require (\n"
+        "\texample.com/a v1.0.0\n"
+        "\texample.com/b v1.0.0\n"
+        "\texample.com/c v1.0.0\n"
+        "\texample.com/d v1.0.0\n"
+        ")\n"
+        "replace example.com/a => example.com/fork-a v1.2.3\n"
+        "replace example.com/b v1.0.0 => example.com/fork-b v2.0.0-rc.1\n"
+        "replace example.com/c v0.9.0 => example.com/fork-c v1.0.0\n"
+        "replace (\n"
+        "\texample.com/d => ../d\n"
+        ")\n",
+    ) == [
+        Dep("go", "example.com/fork-a", "v1.2.3", "go.mod"),
+        Dep("go", "example.com/fork-b", "v2.0.0-rc.1", "go.mod"),
+        Dep("go", "example.com/c", "v1.0.0", "go.mod"),
+    ]
+
+
+def test_go_mod_versioned_local_replace_applies_only_to_that_version(tmp_path: Path) -> None:
+    assert parse_go(
+        tmp_path,
+        "require example.com/a v1.0.0\nrequire example.com/b v1.0.0\n"
+        "replace example.com/a v1.0.0 => ./a\nreplace example.com/b v0.1.0 => ./b\n",
+    ) == [Dep("go", "example.com/b", "v1.0.0", "go.mod")]
+
+
+def test_go_mod_replace_without_target_version_raises(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"go\.mod.*example\.com/a"):
+        parse_go(tmp_path, "require example.com/a v1.0.0\nreplace example.com/a => example.com/b\n")

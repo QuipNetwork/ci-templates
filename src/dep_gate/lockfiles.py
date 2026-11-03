@@ -247,19 +247,38 @@ def _go_directives(text: str) -> list[tuple[str, list[str]]]:
     return directives
 
 
+def _go_replacements(
+    directives: list[tuple[str, list[str]]], manifest: str
+) -> dict[tuple[str, str | None], list[str]]:
+    """Map (module, version or None) of each replace directive to its target words."""
+    replacements: dict[tuple[str, str | None], list[str]] = {}
+    for directive, words in directives:
+        if directive != "replace":
+            continue
+        if "=>" not in words or words.index("=>") not in (1, 2) or len(words) < 3:
+            raise ConfigError(f"{manifest}: cannot read replace directive: {' '.join(words)}")
+        arrow = words.index("=>")
+        version = words[1] if arrow == 2 else None
+        replacements[(words[0], version)] = words[arrow + 1 :]
+    return replacements
+
+
 def _parse_go_mod(text: str, manifest: str) -> list[Dep]:
     directives = _go_directives(text)
-    local = {
-        words[0]
-        for directive, words in directives
-        if directive == "replace" and "=>" in words
-        if words[words.index("=>") + 1].startswith(("./", "../", "/"))
-    }
-    return [
-        Dep("go", words[0], words[1], manifest)
-        for directive, words in directives
-        if directive == "require" and len(words) >= 2 and words[0] not in local
-    ]
+    replacements = _go_replacements(directives, manifest)
+    deps: list[Dep] = []
+    for directive, words in directives:
+        if directive != "require" or len(words) < 2:
+            continue
+        module, version = words[0], words[1]
+        target = replacements.get((module, version)) or replacements.get((module, None))
+        if target is None:
+            deps.append(Dep("go", module, version, manifest))
+        elif not target[0].startswith(("./", "../", "/")):
+            if len(target) < 2:
+                raise ConfigError(f"{manifest}: replace without a target version: {module}")
+            deps.append(Dep("go", target[0], target[1], manifest))
+    return deps
 
 
 def _parse_requirements(text: str, manifest: str) -> list[Dep]:
