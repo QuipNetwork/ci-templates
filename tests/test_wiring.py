@@ -203,3 +203,72 @@ def test_schedule_rule_and_bare_rule_detected() -> None:
         "  needs:\n  - build\n"
     )
     assert find_unguarded_jobs(merged) == ["publish"]
+
+
+def test_branch_equals_null_is_tag_capable() -> None:
+    merged = 'publish:\n  rules:\n  - if: "$CI_COMMIT_BRANCH == null"\n  needs:\n  - build\n'
+    assert find_unguarded_jobs(merged) == ["publish"]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '$CI_COMMIT_BRANCH == ""',
+        '$CI_COMMIT_BRANCH != "main"',
+        "$CI_COMMIT_BRANCH !~ /^dev/",
+        '$CI_MERGE_REQUEST_IID == null || $CI_COMMIT_BRANCH == "main"',
+        '$CI_COMMIT_BRANCH == "main" || $FORCE == "1"',
+        '($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_TAG) && $X',
+        '$CI_PIPELINE_SOURCE == "push"',
+    ],
+)
+def test_expression_that_can_be_true_on_a_tag_is_flagged(expression: str) -> None:
+    merged = f"publish:\n  rules:\n  - if: '{expression}'\n  needs:\n  - build\n"
+    assert find_unguarded_jobs(merged) == ["publish"]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "$CI_COMMIT_BRANCH",
+        '$CI_COMMIT_BRANCH == "main"',
+        "$CI_COMMIT_BRANCH =~ /^release/",
+        '"main" == $CI_COMMIT_BRANCH',
+        "$CI_MERGE_REQUEST_IID",
+        '$CI_PIPELINE_SOURCE == "merge_request_event"',
+        '$CI_PIPELINE_SOURCE == "schedule"',
+        '$CI_COMMIT_BRANCH == "main" || $CI_MERGE_REQUEST_IID',
+        '$FORCE == "1" && $CI_COMMIT_BRANCH == "main"',
+        '$CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != "x"',
+    ],
+)
+def test_expression_limited_to_branch_mr_or_schedule_is_ignored(expression: str) -> None:
+    merged = f"publish:\n  rules:\n  - if: '{expression}'\n  needs:\n  - build\n"
+    assert find_unguarded_jobs(merged) == []
+
+
+def test_same_stage_job_without_needs_is_unguarded() -> None:
+    merged = (
+        "dependency-gate:\n  stage: check\n  script:\n  - gate\n"
+        f"publish:\n  stage: check\n{TAG_RULES}  script:\n  - echo\n"
+        f"other:\n  stage: build\n{TAG_RULES}  script:\n  - echo\n"
+    )
+    assert find_unguarded_jobs(merged) == ["publish"]
+
+
+def test_default_gate_stage_is_pre() -> None:
+    merged = f"early:\n  stage: .pre\n{TAG_RULES}  script:\n  - echo\n"
+    assert find_unguarded_jobs(merged) == ["early"]
+
+
+def test_same_stage_job_that_needs_the_gate_is_ok() -> None:
+    merged = (
+        "dependency-gate:\n  script:\n  - gate\n"
+        f"early:\n  stage: .pre\n{TAG_RULES}  needs:\n  - dependency-gate\n"
+    )
+    assert find_unguarded_jobs(merged) == []
+
+
+def test_same_stage_branch_only_job_is_ignored() -> None:
+    merged = 'early:\n  stage: .pre\n  rules:\n  - if: "$CI_COMMIT_BRANCH"\n'
+    assert find_unguarded_jobs(merged) == []

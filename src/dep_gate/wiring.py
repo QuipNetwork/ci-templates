@@ -2,7 +2,8 @@
 
 A job with a ``needs:`` list starts as soon as its listed jobs finish, so stage
 order no longer holds it behind the ``.pre`` stage. Such a job must also need
-``dependency-gate``. The input is the merged YAML from the GitLab CI lint API,
+``dependency-gate``. A job in the gate's own stage runs beside the gate, so it
+must need the gate too. The input is the merged YAML from the GitLab CI lint API,
 which is block style, so a line scanner is enough.
 """
 
@@ -57,10 +58,10 @@ def _split_jobs(merged: str) -> dict[str, dict[str, str]]:
 
 
 _RULE_START = re.compile(r"^(\s*)-(?:\s|$)")
-_BRANCH_OR_MR = re.compile(
-    r"CI_COMMIT_BRANCH|CI_MERGE_REQUEST_|CI_PIPELINE_SOURCE\s*==\s*[\"']merge_request_event[\"']"
-)
-_SCHEDULE = re.compile(r"CI_PIPELINE_SOURCE\s*==\s*[\"']schedule[\"']")
+_NON_TAG_VARIABLE = re.compile(r"\$(CI_COMMIT_BRANCH|CI_MERGE_REQUEST_\w+)")
+_NON_TAG_SOURCE = re.compile(r"""["'](merge_request_event|schedule)["']""")
+_SOURCE_VARIABLE = "$CI_PIPELINE_SOURCE"
+_EMPTY = frozenset({"null", '""', "''"})
 _ONLY_NON_TAG = frozenset(
     {
         "branches",
@@ -95,18 +96,49 @@ def _split_rules(text: str) -> list[str]:
     return ["\n".join(item) for item in items]
 
 
+def _unquote(expression: str) -> str:
+    """Remove the quotes that wrap a whole YAML scalar, and the escapes inside it."""
+    quote = expression[:1]
+    if quote in ("'", '"') and expression.endswith(quote) and len(expression) > 1:
+        inner = expression[1:-1]
+        if not re.search(rf"(?<!\\){quote}", inner):
+            return inner.replace(f"\\{quote}", quote)
+    return expression
+
+
+def _is_non_tag_term(term: str) -> bool:
+    """True for a positive branch, merge request, or schedule test, which a tag never meets."""
+    term = term.strip()
+    if _NON_TAG_VARIABLE.fullmatch(term):
+        return True
+    match = re.fullmatch(r"(.+?)\s*(==|=~)\s*(.+)", term)
+    if match is None:
+        return False
+    left, operator, right = (group.strip() for group in match.groups())
+    # Only == is symmetric; the regex of =~ always sits on the right.
+    sides = [(left, right), (right, left)] if operator == "==" else [(left, right)]
+    for variable, other in sides:
+        if other in _EMPTY:
+            continue
+        if _NON_TAG_VARIABLE.fullmatch(variable):
+            return True
+        if variable == _SOURCE_VARIABLE and _NON_TAG_SOURCE.fullmatch(other):
+            return operator == "=="
+    return False
+
+
 def _rule_can_run_on_tag(rule: str) -> bool:
-    """A rule can match a tag unless its ``if:`` limits it to branches, MRs, or schedules."""
+    """A rule can match a tag unless every way its ``if:`` is true needs a non-tag pipeline."""
     match = re.search(r"(?m)(?:^|[\s-])if:\s*(.*)$", rule)
     if match is None:
         return True  # A rule without an ``if:`` matches every pipeline.
-    expression = match.group(1)
-    if "CI_COMMIT_TAG" in expression:
-        return True
-    # A schedule test limits the rule only when no ``||`` offers another way to match.
-    if _SCHEDULE.search(expression) and "||" not in expression:
-        return False
-    return not _BRANCH_OR_MR.search(expression)
+    expression = _unquote(match.group(1).strip())
+    if "CI_COMMIT_TAG" in expression or "(" in expression:
+        return True  # Parentheses are not parsed, so assume the worst.
+    return any(
+        not any(_is_non_tag_term(term) for term in alternative.split("&&"))
+        for alternative in expression.split("||")
+    )
 
 
 def _only_can_run_on_tag(text: str) -> bool:
@@ -130,19 +162,29 @@ def _runs_on_tag(job: dict[str, str]) -> bool:
     return True
 
 
-def find_unguarded_jobs(merged: str) -> list[str]:
-    """Return names of tag jobs that use ``needs`` without naming ``dependency-gate``.
+def _stage(job: dict[str, str]) -> str:
+    return job.get("stage", "").strip().strip("\"'")
 
+
+def find_unguarded_jobs(merged: str) -> list[str]:
+    """Return names of tag jobs that can start before ``dependency-gate`` passes.
+
+    A job with ``needs`` must name ``dependency-gate``. A job without ``needs`` is
+    unguarded when it sits in the gate's stage (default ``.pre``).
     A job can run on a tag unless every rule limits it to branches or merge requests.
     Raises ConfigError when no job yields a property, so an unknown shape cannot pass.
     """
     jobs = _split_jobs(merged)
     if not any(jobs.values()):
         raise ConfigError("cannot parse merged YAML: no job properties found")
+    gate_stage = _stage(jobs.get("dependency-gate", {})) or ".pre"
     unguarded = []
     for name, job in jobs.items():
         if name.startswith(".") or name in GATE_JOBS or name in _RESERVED:
             continue
-        if "needs" in job and _runs_on_tag(job) and not _GATE_NAME.search(job["needs"]):
+        # A job in the gate's stage waits for the gate only through ``needs``.
+        if "needs" not in job and _stage(job) != gate_stage:
+            continue
+        if _runs_on_tag(job) and not _GATE_NAME.search(job.get("needs", "")):
             unguarded.append(name)
     return unguarded
