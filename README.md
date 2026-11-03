@@ -15,6 +15,8 @@ SonarSource publishes every npm release with a build number after the dash, such
 
 It reads these files: `Cargo.lock`, `package-lock.json`, `bun.lock`, `uv.lock`, `pyproject.toml`, `requirements*.txt`, `go.mod`, `soldeer.lock`, `foundry.toml`, and `.gitmodules`. A repository that holds `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`, or `poetry.lock` fails with exit code 2, because the tool cannot read those files.
 
+A dependency that points to a direct download address is unverifiable, because no registry gives a publish time for it. A git pin to a branch, or to no ref, is a prerelease, because a branch is not a stable tag. If a lockfile entry has a shape that the gate cannot classify, the gate stops with exit code 2. This way, a stable tag cannot pass because a parser skipped a pin.
+
 ## The two jobs
 
 The template `templates/dependency-gate.yml` defines two jobs.
@@ -35,7 +37,7 @@ Add the include to the `.gitlab-ci.yml` of the project:
 ```yaml
 include:
   - project: quip.network/ci-templates
-    ref: v1.1.4
+    ref: v1.2.0
     file: templates/dependency-gate.yml
 ```
 
@@ -119,7 +121,7 @@ With Docker, mount the repository and run the published image:
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src \
-  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.1.4 \
+  registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.2.0 \
   dep-gate check --mode stable
 ```
 
