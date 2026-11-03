@@ -84,7 +84,9 @@ glab api "projects/<group>%2F<project>/ci/lint?dry_run=true&include_jobs=true&re
 dep-gate wiring --merged-yaml merged.yml
 ```
 
-The command prints one job name per line, then a hint. It treats a job as a tag job when its `rules` mention `CI_COMMIT_TAG` or it uses `only: tags`. It does not treat a job as a tag job when every rule limits it to branches, merge requests, or schedules. It skips hidden jobs (names that start with a dot) and the two gate jobs.
+The command prints one job name per line, then a hint. It treats a job as a tag job unless every rule limits it to branches, merge requests, or schedules. It skips hidden jobs (names that start with a dot) and the two gate jobs.
+
+A tag job without `needs:` also starts before the gate passes when its stage is the gate's stage or an earlier one. The command reads the stage order from the merged YAML and reports such a job. It also reports a job whose stage is not in that order.
 
 ## The allowlist
 
