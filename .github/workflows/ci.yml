@@ -1,0 +1,220 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  UV_LINK_MODE: copy
+  UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
+
+jobs:
+  lint:
+    runs-on: [self-hosted, linux, amd64, docker]
+    if: >-
+      github.repository_owner == 'QuipNetwork' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event.pull_request.head.repo.full_name == github.repository ||
+       github.event.pull_request.head.repo.full_name == null ||
+       github.event.pull_request.head.repo.full_name == '')
+    permissions:
+      contents: read
+    container:
+      image: ghcr.io/astral-sh/uv:0.13.6-python3.15-trixie-slim@sha256:60a1cfdc8945ea9d12c8fe6221bfa256b2d94df43a93cc957a503346de9ca53b
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint
+        run: |
+          set -euo pipefail
+          uv sync --frozen
+          uv run ruff check
+          uv run ruff format --check
+          uv run mypy
+
+  test:
+    runs-on: [self-hosted, linux, amd64, docker]
+    if: >-
+      github.repository_owner == 'QuipNetwork' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event.pull_request.head.repo.full_name == github.repository ||
+       github.event.pull_request.head.repo.full_name == null ||
+       github.event.pull_request.head.repo.full_name == '')
+    permissions:
+      contents: read
+    container:
+      image: ghcr.io/astral-sh/uv:0.13.6-python3.15-trixie-slim@sha256:60a1cfdc8945ea9d12c8fe6221bfa256b2d94df43a93cc957a503346de9ca53b
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install git
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates jq
+      - name: Test
+        run: |
+          set -euo pipefail
+          uv sync --frozen
+          uv run pytest -m 'not live'
+
+  # The image under test does not exist yet when a tag pipeline starts, so the
+  # gate runs from source. Test fixtures hold prerelease pins on purpose.
+  dependency-gate:
+    runs-on: [self-hosted, linux, amd64, docker]
+    if: >-
+      github.repository_owner == 'QuipNetwork' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event.pull_request.head.repo.full_name == github.repository ||
+       github.event.pull_request.head.repo.full_name == null ||
+       github.event.pull_request.head.repo.full_name == '')
+    permissions:
+      contents: read
+      actions: write
+    container:
+      image: ghcr.io/astral-sh/uv:0.13.6-python3.15-trixie-slim@sha256:60a1cfdc8945ea9d12c8fe6221bfa256b2d94df43a93cc957a503346de9ca53b
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install git
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          git config --system --add safe.directory '*'
+      - name: Check dependencies from source
+        env:
+          COMMIT_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          DEP_GATE_MIN_AGE_DAYS: "7"
+        run: |
+          set -euo pipefail
+          uv sync --frozen
+          git rm -r -q --cached tests/fixtures
+          set +e
+          CI_COMMIT_TAG="$COMMIT_TAG" uv run dep-gate check --report-dir dep-gate-report --mode auto
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$code" -eq 2 ]; then
+            exit 2
+          fi
+          if [[ "$COMMIT_TAG" =~ ^([A-Za-z][A-Za-z0-9_]*-)*v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            exit "$code"
+          fi
+          echo "dependency-report: problems found on a non-stable ref; the job continues"
+          exit 0
+      - name: Upload dep-gate report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dep-gate-report-source
+          path: dep-gate-report/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  build-image:
+    needs: [lint, test]
+    runs-on: [self-hosted, linux, amd64, docker]
+    if: >-
+      github.repository_owner == 'QuipNetwork' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event.pull_request.head.repo.full_name == github.repository ||
+       github.event.pull_request.head.repo.full_name == null ||
+       github.event.pull_request.head.repo.full_name == '')
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Login to GHCR
+        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
+          provenance: false
+          sbom: false
+          tags: ${{ github.ref_type == 'tag' && format('ghcr.io/quipnetwork/ci-templates/dep-gate:{0}', github.ref_name) || 'ghcr.io/quipnetwork/ci-templates/dep-gate:ci' }}
+
+  # Run the image this tag just pushed. Fixtures are not part of the gate input.
+  dogfood:
+    needs: [build-image, dependency-gate]
+    runs-on: [self-hosted, linux, amd64, docker]
+    if: >-
+      github.repository_owner == 'QuipNetwork' &&
+      github.ref_type == 'tag' &&
+      !contains(github.ref_name, '-') &&
+      needs.build-image.result == 'success' &&
+      needs.dependency-gate.result == 'success' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dogfood the pushed image
+        env:
+          IMAGE_TAG: ${{ github.ref_name }}
+          COMMIT_TAG: ${{ github.ref_name }}
+          DEP_GATE_MIN_AGE_DAYS: "7"
+        run: |
+          set -euo pipefail
+          case "$IMAGE_TAG" in
+            ""|*[!A-Za-z0-9._-]*)
+              echo "invalid image tag" >&2
+              exit 2
+              ;;
+          esac
+          git rm -r -q --cached tests/fixtures
+          image="ghcr.io/quipnetwork/ci-templates/dep-gate:${IMAGE_TAG}"
+          docker pull "$image"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -w /src \
+            -e "CI_COMMIT_TAG=${COMMIT_TAG}" \
+            -e DEP_GATE_MIN_AGE_DAYS \
+            "$image" \
+            dep-gate check --report-dir dep-gate-report --mode stable
