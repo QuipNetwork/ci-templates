@@ -6,6 +6,12 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: Optional release tag (for example v1.2.0) to publish to GHCR
+        required: false
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -152,8 +158,34 @@ jobs:
           persist-credentials: false
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Resolve image target
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.publish_tag }}
+        run: |
+          set -euo pipefail
+          push="false"
+          tag="ci"
+          if [[ "$REF_TYPE" == "tag" && "$REF_NAME" != *-* ]]; then
+            push="true"
+            tag="$REF_NAME"
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_TAG" ]]; then
+            if [[ ! "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "invalid publish_tag: $INPUT_TAG" >&2
+              exit 2
+            fi
+            push="true"
+            tag="$INPUT_TAG"
+          fi
+          {
+            echo "push=${push}"
+            echo "tag=${tag}"
+          } >>"$GITHUB_OUTPUT"
       - name: Login to GHCR
-        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        if: steps.target.outputs.push == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -164,10 +196,10 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
+          push: ${{ steps.target.outputs.push == 'true' }}
           provenance: false
           sbom: false
-          tags: ${{ github.ref_type == 'tag' && format('ghcr.io/quipnetwork/ci-templates/dep-gate:{0}', github.ref_name) || 'ghcr.io/quipnetwork/ci-templates/dep-gate:ci' }}
+          tags: ghcr.io/quipnetwork/ci-templates/dep-gate:${{ steps.target.outputs.tag }}
 
   # Run the image this tag just pushed. Fixtures are not part of the gate input.
   dogfood:
@@ -175,8 +207,8 @@ jobs:
     runs-on: [self-hosted, linux, amd64, docker]
     if: >-
       github.repository_owner == 'QuipNetwork' &&
-      github.ref_type == 'tag' &&
-      !contains(github.ref_name, '-') &&
+      ((github.ref_type == 'tag' && !contains(github.ref_name, '-')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_tag != '')) &&
       needs.build-image.result == 'success' &&
       needs.dependency-gate.result == 'success' &&
       (github.event_name != 'pull_request' ||
@@ -197,8 +229,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Dogfood the pushed image
         env:
-          IMAGE_TAG: ${{ github.ref_name }}
-          COMMIT_TAG: ${{ github.ref_name }}
+          IMAGE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.publish_tag }}
+          COMMIT_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.publish_tag }}
           DEP_GATE_MIN_AGE_DAYS: "7"
         run: |
           set -euo pipefail
