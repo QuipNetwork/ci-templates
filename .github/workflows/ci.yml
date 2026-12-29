@@ -21,7 +21,7 @@ concurrency:
 
 env:
   UV_LINK_MODE: copy
-  UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
+  UV_CACHE_DIR: /tmp/uv-cache
 
 jobs:
   lint:
@@ -96,16 +96,16 @@ jobs:
     container:
       image: ghcr.io/astral-sh/uv:0.13.6-python3.15-trixie-slim@sha256:60a1cfdc8945ea9d12c8fe6221bfa256b2d94df43a93cc957a503346de9ca53b
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: Install git
         run: |
           set -euo pipefail
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates
           git config --system --add safe.directory '*'
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check dependencies from source
         env:
           COMMIT_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
