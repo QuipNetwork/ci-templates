@@ -1,4 +1,4 @@
-module gitlab.com/quip.network/assets-api
+module github.com/QuipNetwork/assets-api
 
 go 1.26.4
 
