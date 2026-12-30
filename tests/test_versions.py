@@ -59,12 +59,12 @@ def test_normalize_pypi() -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "git@gitlab.com:quip.network/quip-validator.git",
-        "ssh://git@gitlab.com/quip.network/quip-validator.git",
-        "git+https://gitlab.com/quip.network/quip-validator.git"
+        "git@github.com:QuipNetwork/quip-validator.git",
+        "ssh://git@github.com/QuipNetwork/quip-validator.git",
+        "git+https://github.com/QuipNetwork/quip-validator.git"
         "?rev=7754efa#7754efa2bbc42cfcf60bb21af8d22b29bd30b67c",
-        "https://gitlab.com/quip.network/quip-validator",
+        "https://github.com/QuipNetwork/quip-validator",
     ],
 )
 def test_normalize_git_url(url: str) -> None:
-    assert normalize_git_url(url) == "https://gitlab.com/quip.network/quip-validator"
+    assert normalize_git_url(url) == "https://github.com/QuipNetwork/quip-validator"

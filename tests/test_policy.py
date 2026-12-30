@@ -57,9 +57,9 @@ FIRST_PARTY = FirstParty(
     names={
         "cargo": frozenset({"pqhybridsign"}),
         "pypi": frozenset({"quip-solver-core"}),
-        "go": frozenset({"gitlab.com/quip.network/"}),
+        "go": frozenset({"github.com/QuipNetwork/"}),
     },
-    git_prefixes=("https://gitlab.com/quip.network/", "https://github.com/quipnetwork/"),
+    git_prefixes=("https://github.com/QuipNetwork/", "https://github.com/quipnetwork/"),
 )
 
 
@@ -198,12 +198,12 @@ def test_first_party_pypi_normalized() -> None:
 
 def test_first_party_npm_scope_and_go_prefix() -> None:
     n = dep("npm", "@quip.network/x", "1.0.0", "package-lock.json")
-    g = dep("go", "gitlab.com/quip.network/sub/mod", "v1.0.0", "go.sum")
+    g = dep("go", "github.com/QuipNetwork/sub/mod", "v1.0.0", "go.sum")
     assert run([n, g], FakeRegistry({n: NOW, g: NOW})) == []
 
 
 def test_first_party_git_ssh_url() -> None:
-    d = dep("git", "git@gitlab.com:quip.network/quip-validator.git", SHA_A, "x")
+    d = dep("git", "git@github.com:QuipNetwork/quip-validator.git", SHA_A, "x")
     assert FIRST_PARTY.contains(d)
     soldeer = dep("soldeer", "quip-network/x", "1.0.0", "foundry.toml")
     assert not FIRST_PARTY.contains(soldeer)
@@ -419,7 +419,7 @@ def test_load_first_party_packaged_default() -> None:
     first_party = load_first_party()
     assert "@quip.network" in first_party.npm_scopes
     assert "quip-id" in first_party.names["cargo"]
-    assert first_party.contains(dep("go", "gitlab.com/quip.network/x", "v1.0.0", "go.sum"))
+    assert first_party.contains(dep("go", "github.com/QuipNetwork/x", "v1.0.0", "go.sum"))
     assert not first_party.contains(dep("cargo", "serde"))
 
 

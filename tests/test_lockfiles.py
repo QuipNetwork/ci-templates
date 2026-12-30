@@ -92,7 +92,7 @@ def test_cargo_lock_git_source() -> None:
     assert (
         Dep(
             "git",
-            "https://gitlab.com/quip.network/quip-validator",
+            "https://github.com/QuipNetwork/quip-validator",
             "48383a91449e13522b223727e47d1ae7b5603dc4",
             "Cargo.lock",
         )
@@ -102,7 +102,7 @@ def test_cargo_lock_git_source() -> None:
         Dep("cargo", "Inflector", "0.11.4", "Cargo.lock"),
         Dep(
             "git",
-            "https://gitlab.com/quip.network/quip-validator",
+            "https://github.com/QuipNetwork/quip-validator",
             "48383a91449e13522b223727e47d1ae7b5603dc4",
             "Cargo.lock",
         ),
@@ -172,7 +172,7 @@ def test_soldeer_lock_registry_entry() -> None:
         Dep("soldeer", "@openzeppelin-contracts", "5.6.0-rc.1", "soldeer.lock"),
         Dep(
             "git",
-            "https://gitlab.com/quip.network/hashsigs-solidity",
+            "https://github.com/QuipNetwork/hashsigs-solidity",
             "672cb903d711c327b0c9b47233c78963723510b9",
             "soldeer.lock",
         ),
@@ -187,7 +187,7 @@ def test_foundry_git_rev() -> None:
     assert (
         Dep(
             "git",
-            "https://gitlab.com/quip.network/hashsigs-solidity",
+            "https://github.com/QuipNetwork/hashsigs-solidity",
             "672cb903d711c327b0c9b47233c78963723510b9",
             "foundry.toml",
         )
@@ -202,7 +202,7 @@ def test_foundry_git_tag_kept_as_tag() -> None:
         Dep("git", "https://github.com/pcaversaccio/createx", "v1.0.0", "foundry.toml"),
         Dep(
             "git",
-            "https://gitlab.com/quip.network/hashsigs-solidity",
+            "https://github.com/QuipNetwork/hashsigs-solidity",
             "672cb903d711c327b0c9b47233c78963723510b9",
             "foundry.toml",
         ),

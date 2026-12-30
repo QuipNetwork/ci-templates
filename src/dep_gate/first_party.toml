@@ -1,5 +1,5 @@
 npm_scopes = ["@quip.network", "@quip", "@quip-network"]
-git_prefixes = ["https://gitlab.com/quip.network/", "https://github.com/quipnetwork/"]
+git_prefixes = ["https://github.com/QuipNetwork/", "https://github.com/quipnetwork/"]
 
 [names]
 cargo = [
@@ -16,4 +16,4 @@ pypi = [
 ]
 npm = ["quip-node-manager", "quip-transaction-crypto-wasm"]
 # Go entries are prefixes.
-go = ["gitlab.com/quip.network/"]
+go = ["github.com/QuipNetwork/"]

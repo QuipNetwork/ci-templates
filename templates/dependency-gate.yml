@@ -1,5 +1,5 @@
 # Dependency gate: blocks stable tags that ship prerelease or too-new dependencies.
-# Docs: https://gitlab.com/quip.network/ci-templates
+# Docs: https://github.com/QuipNetwork/ci-templates
 .dep-gate-base:
   image: registry.gitlab.com/quip.network/ci-templates/dep-gate:v1.2.0
   tags: [docker, amd64]
